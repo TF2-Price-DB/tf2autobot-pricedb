@@ -241,9 +241,11 @@ updates prices, removes withdrawn or sold assets, and deletes all of the
 account's EveryDay buy and sell listings when the bot halts or removes all listings.
 Use a dedicated account for the bot if you also manage listings manually.
 
-Admins can start an auction on an existing EveryDay sell listing with
-`!everydayauction <asset ID> <hours> <end keys> <end scrap>` and cancel it with
-`!everydaycancelauction <asset ID>`. The bot starts price updates 45 seconds
+Use `!edy` for the bot's everyday.tf inventory. Admins can list active auctions
+with `!edylist`, start one with `!edyadd sku=<sku>&hours=<duration>&keys=<end keys>&scrap=<end scrap>`,
+and cancel one with `!edydel sku=<sku>`. Each auction command accepts `assetid=`,
+`sku=`, or `name=`. Use an asset ID if more than one copy matches a create or
+cancel request. The bot starts price updates 45 seconds
 before they are due, rounds the metal down to whole scrap, and uses the auction price for that asset's
 checkout. The shared pricelist and PPU purchase history are untouched. The
 regular listing price returns when the auction expires or is cancelled.

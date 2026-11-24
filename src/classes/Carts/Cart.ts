@@ -319,6 +319,10 @@ export default abstract class Cart {
 
     protected abstract preSendOffer(): Promise<void>;
 
+    protected get allowsFreeOffer(): boolean {
+        return false;
+    }
+
     abstract constructOffer(): Promise<string>;
 
     sendOffer(): Promise<string | void> {
@@ -334,7 +338,12 @@ export default abstract class Cart {
 
         const pass = this.donation || this.buyPremium ? false : !this.bot.isAdmin(this.offer.partner);
 
-        if (this.offer.itemsToGive.length > 0 && this.offer.itemsToReceive.length === 0 && pass) {
+        if (
+            this.offer.itemsToGive.length > 0 &&
+            this.offer.itemsToReceive.length === 0 &&
+            pass &&
+            !this.allowsFreeOffer
+        ) {
             return Promise.reject('Offer was mistakenly created to give free items to trade partner');
         }
 
@@ -370,7 +379,12 @@ export default abstract class Cart {
                     return Promise.reject('Offer was canceled');
                 }
 
-                if (this.offer.itemsToGive.length > 0 && this.offer.itemsToReceive.length === 0 && pass) {
+                if (
+                    this.offer.itemsToGive.length > 0 &&
+                    this.offer.itemsToReceive.length === 0 &&
+                    pass &&
+                    !this.allowsFreeOffer
+                ) {
                     return Promise.reject('Offer was mistakenly created to give free items to trade partner');
                 }
 

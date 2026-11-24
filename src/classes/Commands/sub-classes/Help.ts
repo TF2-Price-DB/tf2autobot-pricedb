@@ -10,6 +10,7 @@ export default class HelpCommands {
     async helpCommand(steamID: SteamID, prefix: string): Promise<void> {
         const isAdmin = this.bot.isAdmin(steamID);
         const isCustomPricer = this.bot.pricelist.isUseCustomPricer;
+        const everyDayHelp = this.everyDayHelp(prefix, isAdmin);
 
         if (steamID instanceof SteamID && steamID.redirectAnswerTo && steamID.type === 0) {
             return this.bot.sendMessage(
@@ -20,7 +21,7 @@ export default class HelpCommands {
                     [
                         `${prefix}help - Get a list of commands.`,
                         `how2trade - Guide on how to trade with the bot.`,
-                        `links - Links to the bot's Steam, Backpack.tf, Rep.tf, and Mannco.store when enabled.`,
+                        `links - Links to the bot's Steam, Backpack.tf, everyday.tf, Rep.tf, and Mannco.store when enabled.`,
                         `price [amount] <name> - Get the price and stock of an item.`,
                         `sku <Full Item Name|Item's sku> - Get the sku of an item.`,
                         `owner - Get the owner's Steam profile and Backpack.tf links.`,
@@ -32,7 +33,8 @@ export default class HelpCommands {
                         `mcoresend tradeid=<Mannco trade id> - Ask Mannco.store to resend an eligible trade (admin only).`,
                         `discord - Get a link to join TF2Autobot and/or the owner's discord server.`,
                         `more - Show more available commands list.`
-                    ].join(`\n- ${prefix}`)
+                    ].join(`\n- ${prefix}`) +
+                    everyDayHelp
             );
         }
 
@@ -69,7 +71,7 @@ export default class HelpCommands {
                           `discord - Get a link to join TF2Autobot and/or the owner's discord server\n\n✨=== Other Commands ===✨`,
                           `more - Show the advanced commands list`
                       ].join(`\n- ${prefix}`)
-            }`
+            }${everyDayHelp}`
         );
 
         if (isAdmin) {
@@ -234,6 +236,18 @@ export default class HelpCommands {
                     ].join(`\n- ${prefix}`)
             );
         }
+    }
+
+    private everyDayHelp(prefix: string, isAdmin: boolean): string {
+        const commands = ['edy - Open the bot’s everyday.tf inventory view'];
+        if (isAdmin) {
+            commands.push(
+                'edylist [(assetid|sku|name)=<item>][&page=<number>] - Show active auctions.',
+                'edyadd (assetid|sku|name)=<item>&hours=<duration>&keys=<end keys>&scrap=<end scrap> - Start an auction.',
+                'edydel (assetid|sku|name)=<item> - Cancel an auction.'
+            );
+        }
+        return '\n\n✨=== everyday.tf ===✨' + commands.map(command => `\n- ${prefix}${command}`).join('');
     }
 
     moreCommand(steamID: SteamID, prefix: string): void {

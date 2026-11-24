@@ -3,11 +3,13 @@ import UserCart from './UserCart';
 import type Bot from '../Bot';
 import EveryDayDriver, { EveryDayPrice } from '../EveryDayDriver';
 import everyDaySellAssets from '../everyDaySellAssets';
-import type Currencies from '../../lib/currencies';
+import Currencies from '../../lib/currencies';
 
 /** A normal user cart that must deliver every requested asset at its advertised price. */
 export default class EveryDayCheckoutCart extends UserCart {
     private readonly prices = new Map<string, EveryDayPrice>();
+
+    private readonly auctionPrices = new Map<string, Currencies>();
 
     constructor(
         partner: SteamID,
@@ -22,11 +24,22 @@ export default class EveryDayCheckoutCart extends UserCart {
 
     async constructOffer(): Promise<string> {
         this.validateAvailability();
-        const listings = await this.driver.getListings();
+        this.prices.clear();
+        this.auctionPrices.clear();
+        const listings = await this.driver.getCheckoutListings(this.assetIds);
         for (const assetId of this.assetIds) {
             const listing = listings.find(candidate => candidate.asset_id === assetId);
             if (!listing) throw new Error('EveryDay checkout listing is no longer available');
             this.prices.set(assetId, { ...listing.price });
+            if (listing.auction) {
+                this.auctionPrices.set(
+                    assetId,
+                    new Currencies({
+                        keys: listing.price.keys,
+                        metal: Currencies.toRefined(listing.price.half_scrap / 2)
+                    })
+                );
+            }
         }
         this.validatePrices(this.validateAvailability());
         const altered = await super.constructOffer();
@@ -39,6 +52,20 @@ export default class EveryDayCheckoutCart extends UserCart {
         }
         this.offer.data('everyDayCheckout', true);
         return altered;
+    }
+
+    protected getSellPrice(priceKey: string, price: Currencies): Currencies {
+        return this.auctionPrices.get(priceKey) ?? price;
+    }
+
+    protected get allowsFreeOffer(): boolean {
+        return (
+            this.offer.itemsToGive.length === this.assetIds.length &&
+            this.offer.itemsToGive.every(item => {
+                const price = this.auctionPrices.get(item.assetid);
+                return price?.keys === 0 && price.metal === 0;
+            })
+        );
     }
 
     protected async preSendOffer(): Promise<void> {
@@ -71,6 +98,7 @@ export default class EveryDayCheckoutCart extends UserCart {
         for (const assetId of this.assetIds) {
             const price = this.prices.get(assetId);
             if (!price) throw new Error('EveryDay checkout advertised price is missing');
+            if (this.auctionPrices.has(assetId)) continue;
             const current = EveryDayDriver.toPrice(eligible.get(assetId));
             if (current.keys !== price.keys || current.half_scrap !== price.half_scrap) {
                 throw new Error('EveryDay checkout price has changed');

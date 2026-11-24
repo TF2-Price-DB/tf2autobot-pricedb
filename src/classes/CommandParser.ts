@@ -15,7 +15,7 @@ export default class CommandParser {
         return message.substring(message.indexOf(' ') + 1);
     }
 
-    static parseParams(paramString: string): UnknownDictionaryKnownValues {
+    static parseParams(paramString: string, stringKeys: readonly string[] = []): UnknownDictionaryKnownValues {
         const params: UnknownDictionaryKnownValues = parseJSON(
             '{"' +
                 paramString
@@ -33,7 +33,7 @@ export default class CommandParser {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 let value = params[key];
 
-                if (key !== 'sku') {
+                if (key.trim() !== 'sku' && !stringKeys.includes(key.trim())) {
                     const lowerCase = (value as string).toLowerCase();
                     if (/^-?\d+$/.test(lowerCase)) {
                         value = parseInt(lowerCase);

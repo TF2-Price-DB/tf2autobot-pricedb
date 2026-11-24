@@ -9,7 +9,7 @@ import EveryDayDriver, { EveryDayAuctionListing, EveryDayInventoryPendingError, 
 import EveryDayCheckout from './EveryDayCheckout';
 import EveryDayItemUrls from './EveryDayItemUrls';
 import skuToHat from '../lib/skuToHat';
-import everyDaySellAssets from './everyDaySellAssets';
+import everyDaySellAssets, { isReservedEveryDaySellAsset } from './everyDaySellAssets';
 import everyDayBuyListings from './everyDayBuyListings';
 import Pricelist, { Entry, PricesObject } from './Pricelist';
 import log from '../lib/logger';
@@ -136,7 +136,12 @@ export default class Listings {
         return this.everyDay.getAuctionListings();
     }
 
-    async createEveryDayAuction(assetId: string, endAt: Date, endPrice: EveryDayPrice): Promise<void> {
+    async createEveryDayAuction(
+        assetId: string,
+        endAt: Date,
+        endPrice: EveryDayPrice,
+        startPrice?: EveryDayPrice
+    ): Promise<void> {
         if (!this.everyDay || !this.isCreateListing || !this.bot.isReady || this.bot.botManager.isStopping) {
             throw new Error('EveryDay auctions are unavailable');
         }
@@ -144,9 +149,12 @@ export default class Listings {
             throw new Error('This asset is not available to sell');
         }
         const keyRate = EveryDayDriver.toPrice(this.bot.pricelist.getKeyPrice).half_scrap;
-        await this.everyDay.createAuction(assetId, endAt, endPrice, keyRate);
-        this.reconcileEveryDayAuctionAssets(new Set([...this.everyDayAuctionAssets, assetId]));
-        this.scheduleEveryDayAuctionSync(Date.now());
+        try {
+            await this.everyDay.createAuction(assetId, endAt, endPrice, keyRate, startPrice);
+            this.reconcileEveryDayAuctionAssets(new Set([...this.everyDayAuctionAssets, assetId]));
+        } finally {
+            this.scheduleEveryDayAuctionSync(Date.now());
+        }
     }
 
     async cancelEveryDayAuction(assetId: string): Promise<boolean> {
@@ -935,9 +943,10 @@ export default class Listings {
         try {
             nextUpdate =
                 (await this.everyDay.syncSellListings(
-                    everyDaySellAssets(this.bot),
+                    () => everyDaySellAssets(this.bot),
                     this.bot.client.steamID.getSteamID64(),
-                    assetIds => this.reconcileEveryDayAuctionAssets(assetIds)
+                    assetIds => this.reconcileEveryDayAuctionAssets(assetIds),
+                    assetId => isReservedEveryDaySellAsset(this.bot, assetId)
                 )) ?? Infinity;
         } catch (err) {
             if (err instanceof EveryDayInventoryPendingError) {

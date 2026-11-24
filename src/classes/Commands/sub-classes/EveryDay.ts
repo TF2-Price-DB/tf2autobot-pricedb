@@ -3,13 +3,34 @@ import SKU from '@tf2autobot/tf2-sku';
 import type Bot from '../../Bot';
 import CommandParser from '../../CommandParser';
 import type { EveryDayAuctionListing, EveryDayPrice } from '../../EveryDayDriver';
-import everyDaySellAssets from '../../everyDaySellAssets';
+import everyDaySellAssets, { compareAssetIds } from '../../everyDaySellAssets';
+import Currencies from '../../../lib/currencies';
 import testPriceKey from '../../../lib/tools/testPriceKey';
 
 export type EveryDayAuctionCommand = 'edylist' | 'edyadd' | 'edydel';
 
 const PAGE_SIZE = 5;
 const SELECTOR = '(assetid|sku|name)=<item>';
+
+function auctionPrice(input: unknown): EveryDayPrice {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('Provide an auction price using keys, metal, or both.');
+    }
+    const { keys = 0, metal, scrap } = input as { keys?: unknown; metal?: unknown; scrap?: unknown };
+    if (typeof keys !== 'number' || !Number.isInteger(keys) || keys < 0 || keys > 65535) {
+        throw new Error('Auction keys must be a non-negative whole number up to 65535.');
+    }
+    if (metal !== undefined && scrap !== undefined)
+        throw new Error('Use either metal or scrap for each auction price.');
+    if (metal !== undefined && (typeof metal !== 'number' || !Number.isFinite(metal) || metal < 0)) {
+        throw new Error('Auction metal must be a non-negative amount in refined.');
+    }
+    const wholeScrap = typeof metal === 'number' ? Math.floor(Currencies.toScrap(metal)) : scrap ?? 0;
+    if (typeof wholeScrap !== 'number' || !Number.isInteger(wholeScrap) || wholeScrap < 0 || wholeScrap > 32767) {
+        throw new Error('Auction scrap must be a non-negative whole number up to 32767.');
+    }
+    return { keys, half_scrap: wholeScrap * 2 };
+}
 
 export default class EveryDayCommands {
     constructor(private readonly bot: Bot) {}
@@ -59,17 +80,13 @@ export default class EveryDayCommands {
                     !Number.isFinite(duration) ||
                     duration <= 0 ||
                     duration > 168 ||
-                    typeof keys !== 'number' ||
-                    !Number.isInteger(keys) ||
-                    keys < 0 ||
-                    keys > 65535 ||
-                    typeof scrap !== 'number' ||
-                    !Number.isInteger(scrap) ||
-                    scrap < 0 ||
-                    scrap > 32767)
+                    (params.end === undefined && keys === undefined && scrap === undefined))
             ) {
                 throw new Error(this.usage(command, prefix));
             }
+            const endPrice = command === 'edyadd' ? auctionPrice(params.end ?? { keys, scrap }) : undefined;
+            const startPrice =
+                command === 'edyadd' && params.start !== undefined ? auctionPrice(params.start) : undefined;
 
             const listings = await this.bot.listings.getEveryDayAuctionListings();
             const matching = listings.filter(listing => !assetIds || assetIds.has(listing.asset_id));
@@ -91,15 +108,7 @@ export default class EveryDayCommands {
                     command === 'edyadd' ? 'No eligible EveryDay sell listing found.' : 'No active auction found.'
                 );
             }
-            if (candidates.length > 1) {
-                throw new Error(
-                    `More than one asset matches. Use assetid= to choose one. Matching IDs: ${candidates
-                        .slice(0, PAGE_SIZE)
-                        .map(listing => listing.asset_id)
-                        .join(', ')}${candidates.length > PAGE_SIZE ? ', …' : ''}`
-                );
-            }
-            const assetId = candidates[0].asset_id;
+            const [assetId] = candidates.map(listing => listing.asset_id).sort(compareAssetIds);
 
             if (command === 'edydel') {
                 const removed = await this.bot.listings.cancelEveryDayAuction(assetId);
@@ -111,10 +120,7 @@ export default class EveryDayCommands {
             }
 
             const endAt = new Date(Math.floor((Date.now() + Number(duration) * 3600000) / 1000) * 1000);
-            await this.bot.listings.createEveryDayAuction(assetId, endAt, {
-                keys: Number(keys),
-                half_scrap: Number(scrap) * 2
-            });
+            await this.bot.listings.createEveryDayAuction(assetId, endAt, endPrice, startPrice);
             this.bot.sendMessage(steamID, `Created EveryDay auction for asset ${assetId}.`);
         } catch (err) {
             this.bot.sendMessage(steamID, err instanceof Error ? err.message : 'EveryDay auction request failed.');
@@ -147,6 +153,6 @@ export default class EveryDayCommands {
     private usage(command: EveryDayAuctionCommand, prefix: string): string {
         if (command === 'edylist') return `Usage: ${prefix}edylist [${SELECTOR}][&page=<number>]`;
         if (command === 'edydel') return `Usage: ${prefix}edydel ${SELECTOR}`;
-        return `Usage: ${prefix}edyadd ${SELECTOR}&hours=<duration up to 168>&keys=<whole keys>&scrap=<whole scrap>`;
+        return `Usage: ${prefix}edyadd ${SELECTOR}&hours=<duration>&end.keys=<keys>[&end.metal=<ref>][&start.keys=<keys>&start.metal=<ref>]`;
     }
 }

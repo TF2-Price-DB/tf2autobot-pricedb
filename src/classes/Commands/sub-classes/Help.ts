@@ -243,11 +243,15 @@ export default class HelpCommands {
         if (isAdmin) {
             commands.push(
                 'edylist [(assetid|sku|name)=<item>][&page=<number>] - Show active auctions.',
-                'edyadd (assetid|sku|name)=<item>&hours=<duration>&keys=<end keys>&scrap=<end scrap> - Start an auction.',
+                'edyadd (assetid|sku|name)=<item>&hours=<duration>&end.keys=<keys>[&end.metal=<ref>][&start.keys=<keys>&start.metal=<ref>] - Start an auction.',
                 'edydel (assetid|sku|name)=<item> - Cancel an auction.'
             );
         }
-        return '\n\n✨=== everyday.tf ===✨' + commands.map(command => `\n- ${prefix}${command}`).join('');
+        return (
+            '\n\n✨=== everyday.tf ===✨' +
+            commands.map(command => `\n- ${prefix}${command}`).join('') +
+            (isAdmin ? '\nSKU and name select the oldest eligible asset. Use assetid= to choose another copy.' : '')
+        );
     }
 
     moreCommand(steamID: SteamID, prefix: string): void {

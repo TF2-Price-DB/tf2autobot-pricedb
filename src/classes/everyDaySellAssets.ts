@@ -20,6 +20,13 @@ export default function everyDaySellAssets(bot: Bot, forCheckout = false): Every
     return assets;
 }
 
+export function isReservedEveryDaySellAsset(bot: Bot, assetId: string): boolean {
+    if (!bot.trades.isInTrade(assetId)) return false;
+    const inventory = bot.inventoryManager.getInventory;
+    const sku = inventory.findByAssetid(assetId);
+    return !!sku && inventory.getItems[sku]?.some(item => item.id === assetId) && !!findSellEntry(bot, sku, assetId);
+}
+
 function collectSellGroups(bot: Bot, forCheckout: boolean): Map<string, SellGroup> {
     const groups = new Map<string, SellGroup>();
     for (const [sku, items] of Object.entries(bot.inventoryManager.getInventory.getItems)) {
@@ -53,7 +60,7 @@ function findSellEntry(bot: Bot, sku: string, assetId: string): Entry | null {
     return entry;
 }
 
-function compareAssetIds(a: string, b: string): number {
+export function compareAssetIds(a: string, b: string): number {
     const first = BigInt(a);
     const second = BigInt(b);
     if (first < second) return -1;

@@ -183,18 +183,19 @@ export default class EveryDayDriver {
     }
 
     syncSellListings(
-        assets: EveryDaySellAsset[],
+        assets: EveryDaySellAsset[] | (() => EveryDaySellAsset[]),
         steam64: string,
-        onActiveAuctions?: (assetIds: ReadonlySet<string>) => void
+        onActiveAuctions?: (assetIds: ReadonlySet<string>) => void,
+        isReserved?: (assetId: string) => boolean
     ): Promise<number | undefined> {
-        const desired = new Map<string, Pick<EveryDaySellListing, 'asset_id' | 'price'>>();
-        for (const { assetId, currencies } of assets) {
-            EveryDayDriver.validateAssetId(assetId);
-            if (desired.has(assetId)) throw new Error('Duplicate EveryDay asset ID');
-            desired.set(assetId, { asset_id: assetId, price: EveryDayDriver.toPrice(currencies) });
-        }
         return this.enqueue(async () => {
             const [listings, auctions] = await Promise.all([this.loadListings(), this.getAuctions()]);
+            const desired = new Map<string, Pick<EveryDaySellListing, 'asset_id' | 'price'>>();
+            for (const { assetId, currencies } of typeof assets === 'function' ? assets() : assets) {
+                EveryDayDriver.validateAssetId(assetId);
+                if (desired.has(assetId)) throw new Error('Duplicate EveryDay asset ID');
+                desired.set(assetId, { asset_id: assetId, price: EveryDayDriver.toPrice(currencies) });
+            }
             const existing = new Map(listings.map(listing => [listing.asset_id, listing]));
             const currentPrices = new Map(listings.map(listing => [listing.asset_id, listing.price]));
             const now = Date.now();
@@ -205,12 +206,12 @@ export default class EveryDayDriver {
             }
             onActiveAuctions?.(new Set(activeAuctions.keys()));
             let nextUpdate: number | undefined;
-            for (const listing of desired.values()) {
-                const auction = activeAuctions.get(listing.asset_id);
-                if (!auction) continue;
+            for (const [assetId, auction] of activeAuctions) {
+                // Removing the underlying listing would also remove the auction while the offer is pending.
+                if (!desired.has(assetId) && !isReserved?.(assetId)) continue;
                 const quote = EveryDayDriver.auctionQuote(auction, now);
-                listing.price = quote.price;
-                currentPrices.set(listing.asset_id, auction.price);
+                desired.set(assetId, { asset_id: assetId, price: quote.price });
+                currentPrices.set(assetId, auction.price);
                 nextUpdate = Math.min(nextUpdate ?? Infinity, quote.nextUpdate);
             }
             const obsolete = listings.filter(listing => !desired.has(listing.asset_id));
@@ -354,12 +355,21 @@ export default class EveryDayDriver {
         });
     }
 
-    createAuction(assetId: string, endAt: Date, endPrice: EveryDayPrice, halfScrapPerKey: number): Promise<void> {
+    createAuction(
+        assetId: string,
+        endAt: Date,
+        endPrice: EveryDayPrice,
+        halfScrapPerKey: number,
+        startPrice?: EveryDayPrice
+    ): Promise<void> {
         return this.enqueue(async () => {
-            const listing = (await this.loadListings()).find(item => item.asset_id === assetId);
+            const [listings, auctions] = await Promise.all([this.loadListings(), this.getAuctions()]);
+            const listing = listings.find(item => item.asset_id === assetId);
             if (!listing?.listing_id) throw new Error('This asset has no EveryDay sell listing');
             const end = endAt.getTime();
             const now = Date.now();
+            const active = auctions.get(listing.listing_id);
+            if (active && Date.parse(active.end_at) > now) throw new Error('This asset already has an active auction');
             const value = (price: EveryDayPrice): number => price.keys * halfScrapPerKey + price.half_scrap;
             if (!Number.isFinite(end) || end <= now || end > now + 7 * 24 * 60 * 60 * 1000) {
                 throw new Error('Auction end must be within the next seven days');
@@ -367,24 +377,57 @@ export default class EveryDayDriver {
             if (!Number.isInteger(halfScrapPerKey) || halfScrapPerKey < 1 || halfScrapPerKey > 65535) {
                 throw new Error('Invalid key rate for EveryDay auctions');
             }
+            if (startPrice && (!EveryDayDriver.validPrice(startPrice) || startPrice.half_scrap % 2)) {
+                throw new Error('Auction start price must be in whole scrap');
+            }
             if (
                 !EveryDayDriver.validPrice(endPrice) ||
                 endPrice.half_scrap % 2 ||
-                value(endPrice) >= value(listing.price)
+                value(endPrice) >= value(startPrice ?? listing.price)
             ) {
-                throw new Error('Auction end price must be in whole scrap and lower than the current price');
+                throw new Error('Auction end price must be in whole scrap and lower than the starting price');
             }
-            const response = await this.request<{ success: boolean }>({
-                method: 'POST',
-                url: `/api/v2/auctions/${listing.listing_id}`,
-                data: {
-                    end_at: endAt.toISOString().replace(/\.\d{3}Z$/, 'Z'),
-                    end_price: endPrice,
-                    half_scrap_per_key: halfScrapPerKey
+            const changePrice = startPrice && !EveryDayDriver.samePrice(startPrice, listing.price);
+            try {
+                if (changePrice) await this.setAuctionListingPrice(assetId, startPrice);
+                const response = await this.request<{ success: boolean }>({
+                    method: 'POST',
+                    url: `/api/v2/auctions/${listing.listing_id}`,
+                    data: {
+                        end_at: endAt.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+                        end_price: endPrice,
+                        half_scrap_per_key: halfScrapPerKey
+                    }
+                });
+                if (!response.success) throw new Error('EveryDay did not create the auction');
+            } catch (error) {
+                if (changePrice) {
+                    await this.restoreAuctionListingPrice(listing, startPrice).catch(() => undefined);
                 }
-            });
-            if (!response.success) throw new Error('EveryDay did not create the auction');
+                throw error;
+            }
         });
+    }
+
+    private async setAuctionListingPrice(assetId: string, price: EveryDayPrice): Promise<void> {
+        await this.publishListings(
+            '/api/v2/sell-listings',
+            [{ asset_id: assetId, price }],
+            'EveryDay did not update the auction listing price'
+        );
+        this.published.set(assetId, price);
+    }
+
+    private async restoreAuctionListingPrice(listing: EveryDaySellListing, startPrice: EveryDayPrice): Promise<void> {
+        const [listings, auctions] = await Promise.all([this.loadListings(), this.getAuctions()]);
+        const current = listings.find(candidate => candidate.listing_id === listing.listing_id);
+        if (current && !auctions.has(listing.listing_id) && EveryDayDriver.samePrice(current.price, startPrice)) {
+            await this.setAuctionListingPrice(listing.asset_id, listing.price);
+        }
+    }
+
+    private static samePrice(first: EveryDayPrice, second: EveryDayPrice): boolean {
+        return first.keys === second.keys && first.half_scrap === second.half_scrap;
     }
 
     cancelAuction(assetId: string): Promise<boolean> {

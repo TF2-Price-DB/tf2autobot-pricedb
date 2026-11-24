@@ -9,11 +9,11 @@ export default function skuToHat(sku: string, schema: SchemaManager.Schema): str
     // Steam market names retain proper-name prefixes, e.g. "The Winger".
     const marketHashName = schema.getName(item, true, false, true)?.replace(/%23/g, '#');
     const quality = schema.getQualityById(item.quality);
-    if (!marketHashName || !quality) throw new Error(`Cannot build NextCrit HAT for ${sku}`);
+    if (!marketHashName || !quality) throw new Error(`Cannot build EveryDay HAT for ${sku}`);
     const lookup = (id: number, getName: (id: number) => string | null): string[] => {
         if (id === null || id === undefined) return [];
         const name = getName(id);
-        if (!name) throw new Error(`Cannot resolve NextCrit attribute for ${sku}`);
+        if (!name) throw new Error(`Cannot resolve EveryDay attribute for ${sku}`);
         return [name];
     };
     const props: HatVersionZProps = {

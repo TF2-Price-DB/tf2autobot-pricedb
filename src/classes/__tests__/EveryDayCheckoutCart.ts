@@ -1,16 +1,16 @@
 import SteamID from 'steamid';
 import Currencies from '../../lib/currencies';
 import type Bot from '../Bot';
-import type NextCritDriver from '../NextCritDriver';
-import NextCritCheckoutCart from '../Carts/NextCritCheckoutCart';
-import nextCritSellAssets from '../nextCritSellAssets';
+import type EveryDayDriver from '../EveryDayDriver';
+import EveryDayCheckoutCart from '../Carts/EveryDayCheckoutCart';
+import everyDaySellAssets from '../everyDaySellAssets';
 
 const mockConstruct = jest.fn();
 const mockPreSend = jest.fn();
 const mockAddOurItem = jest.fn();
 const mockOffer = { itemsToGive: [{ assetid: '101' }, { assetid: '102' }], data: jest.fn() };
 
-jest.mock('../nextCritSellAssets');
+jest.mock('../everyDaySellAssets');
 jest.mock('../Carts/UserCart', () => ({
     __esModule: true,
     default: class {
@@ -52,11 +52,11 @@ function setup() {
             price: { keys: 1, half_scrap: 2 }
         }))
     );
-    const cart = new NextCritCheckoutCart(
+    const cart = new EveryDayCheckoutCart(
         new SteamID('76561198000000001'),
         'token',
         bot,
-        { getListings } as unknown as NextCritDriver,
+        { getListings } as unknown as EveryDayDriver,
         ['101', '102']
     );
     const preSend = () => (cart as unknown as { preSendOffer: () => Promise<void> }).preSendOffer();
@@ -68,7 +68,7 @@ beforeEach(() => {
     mockConstruct.mockResolvedValue(undefined);
     mockPreSend.mockResolvedValue(undefined);
     mockOffer.itemsToGive = [{ assetid: '101' }, { assetid: '102' }];
-    jest.mocked(nextCritSellAssets).mockReturnValue(
+    jest.mocked(everyDaySellAssets).mockReturnValue(
         ['101', '102'].map(assetId => ({
             assetId,
             currencies: new Currencies({ keys: 1, metal: 0.11 })
@@ -83,7 +83,7 @@ test('builds the normal user cart with exact asset IDs and delegates pre-send ch
     await preSend();
     expect(mockConstruct).toHaveBeenCalledTimes(1);
     expect(mockPreSend).toHaveBeenCalledTimes(1);
-    expect(mockOffer.data).toHaveBeenCalledWith('nextCritCheckout', true);
+    expect(mockOffer.data).toHaveBeenCalledWith('everyDayCheckout', true);
 });
 
 test('rejects a changed advertised price before constructing an offer', async () => {
@@ -120,9 +120,9 @@ test.each(['stock', 'price', 'reservation'])('rechecks %s after the reputation c
     const { cart, bot, preSend } = setup();
     await cart.constructOffer();
     mockPreSend.mockImplementation(() => {
-        if (change === 'stock') jest.mocked(nextCritSellAssets).mockReturnValue([]);
+        if (change === 'stock') jest.mocked(everyDaySellAssets).mockReturnValue([]);
         if (change === 'price') {
-            jest.mocked(nextCritSellAssets).mockReturnValue(
+            jest.mocked(everyDaySellAssets).mockReturnValue(
                 ['101', '102'].map(assetId => ({
                     assetId,
                     currencies: new Currencies({ keys: 2, metal: 0.11 })

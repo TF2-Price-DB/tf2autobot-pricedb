@@ -2,10 +2,10 @@ import type { Readable } from 'node:stream';
 import SteamID from 'steamid';
 import * as v from 'valibot';
 import type Bot from './Bot';
-import type NextCritDriver from './NextCritDriver';
-import NextCritCheckoutCart from './Carts/NextCritCheckoutCart';
-import NextCritBuyCheckoutCart from './Carts/NextCritBuyCheckoutCart';
-import NextCritEvents from '../lib/nextCritEvents';
+import type EveryDayDriver from './EveryDayDriver';
+import EveryDayCheckoutCart from './Carts/EveryDayCheckoutCart';
+import EveryDayBuyCheckoutCart from './Carts/EveryDayBuyCheckoutCart';
+import EveryDayEvents from '../lib/everyDayEvents';
 import log from '../lib/logger';
 
 const jsonArraySchema = v.pipe(v.string(), v.parseJson(), v.array(v.unknown()));
@@ -44,7 +44,7 @@ const buyCheckoutSchema = v.object({
 
 const checkoutSchema = v.variant('listing_type', [sellCheckoutSchema, buyCheckoutSchema]);
 
-export default class NextCritCheckout {
+export default class EveryDayCheckout {
     private connection: AbortController | undefined;
 
     private stream: Readable | undefined;
@@ -53,7 +53,7 @@ export default class NextCritCheckout {
 
     private running = false;
 
-    constructor(private readonly bot: Bot, private readonly driver: NextCritDriver) {}
+    constructor(private readonly bot: Bot, private readonly driver: EveryDayDriver) {}
 
     start(): void {
         if (this.running || !this.available) return;
@@ -96,14 +96,14 @@ export default class NextCritCheckout {
                 return;
             }
             this.stream = stream;
-            const parser = new NextCritEvents(data => this.handleMessages(data));
+            const parser = new EveryDayEvents(data => this.handleMessages(data));
             stream.setEncoding('utf8');
             stream.on('data', (chunk: string) => {
                 if (finished || this.connection !== connection || !this.running) return;
                 try {
                     parser.push(chunk);
                 } catch {
-                    log.warn('NextCrit checkout received an invalid event stream');
+                    log.warn('EveryDay checkout received an invalid event stream');
                     reconnect();
                 }
             });
@@ -113,7 +113,7 @@ export default class NextCritCheckout {
         } catch {
             // Stream errors can contain authenticated URLs. Do not log the original error.
             if (this.connection === connection && this.running) {
-                log.warn('NextCrit checkout event stream disconnected; reconnecting');
+                log.warn('EveryDay checkout event stream disconnected; reconnecting');
             }
             reconnect();
         }
@@ -134,12 +134,12 @@ export default class NextCritCheckout {
                     try {
                         this.enqueue(request);
                     } catch {
-                        log.warn('NextCrit checkout rejected an invalid or unavailable trade request');
+                        log.warn('EveryDay checkout rejected an invalid or unavailable trade request');
                     }
                 }
             }
         } catch {
-            log.warn('NextCrit checkout received an invalid message');
+            log.warn('EveryDay checkout received an invalid message');
         }
     }
 
@@ -170,12 +170,12 @@ export default class NextCritCheckout {
             url.searchParams.getAll('token').length !== 1 ||
             !token
         )
-            throw new Error('NextCrit checkout trade URL does not match the requester');
+            throw new Error('EveryDay checkout trade URL does not match the requester');
         if (this.bot.handler.cartQueue.getPosition(partner) !== -1 || this.bot.trades.getActiveOffer(partner)) return;
         const cart =
             request.listing_type === 'sell'
-                ? new NextCritCheckoutCart(partner, token, this.bot, this.driver, request.asset_ids)
-                : new NextCritBuyCheckoutCart(
+                ? new EveryDayCheckoutCart(partner, token, this.bot, this.driver, request.asset_ids)
+                : new EveryDayBuyCheckoutCart(
                       partner,
                       token,
                       this.bot,
@@ -200,7 +200,7 @@ export default class NextCritCheckout {
                 .then(() => this.driver.postTradeProgress(progress))
                 .catch(() => {
                     // Do not expose authenticated request headers or URLs in the logger.
-                    log.warn('NextCrit checkout could not report trade progress');
+                    log.warn('EveryDay checkout could not report trade progress');
                 });
         };
         cart.onProgress(1, 'Checkout acknowledged; waiting in the trade queue', false);

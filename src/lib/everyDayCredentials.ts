@@ -2,16 +2,17 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import writeFileAtomic from 'write-file-atomic';
 
-export interface CritCredentials {
+export interface EveryDayCredentials {
     steam64: string;
     apiKey: string;
 }
 
-export function loadCritCredentials(directory: string): CritCredentials | undefined {
+// Retain the filename so existing installations reuse their saved API key.
+export function loadEveryDayCredentials(directory: string): EveryDayCredentials | undefined {
     try {
         const value = JSON.parse(
             readFileSync(path.join(directory, 'crit-credentials.json'), 'utf8')
-        ) as CritCredentials;
+        ) as EveryDayCredentials;
         if (!/^7656119\d{10}$/.test(value.steam64) || !/^sk_[a-f0-9]{64}$/.test(value.apiKey)) {
             throw new Error('invalid credentials');
         }
@@ -19,12 +20,12 @@ export function loadCritCredentials(directory: string): CritCredentials | undefi
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
         throw new Error(
-            'Cannot read Crit TF credentials; restore or remove crit-credentials.json and run auto setup again.'
+            'Cannot read everyday.tf credentials; restore or remove crit-credentials.json and run auto setup again.'
         );
     }
 }
 
-export async function saveCritCredentials(directory: string, credentials: CritCredentials): Promise<void> {
+export async function saveEveryDayCredentials(directory: string, credentials: EveryDayCredentials): Promise<void> {
     try {
         await writeFileAtomic(
             path.join(directory, 'crit-credentials.json'),
@@ -34,6 +35,6 @@ export async function saveCritCredentials(directory: string, credentials: CritCr
             }
         );
     } catch {
-        throw new Error('Could not save Crit TF credentials; check that the bot account directory is writable.');
+        throw new Error('Could not save everyday.tf credentials; check that the bot account directory is writable.');
     }
 }

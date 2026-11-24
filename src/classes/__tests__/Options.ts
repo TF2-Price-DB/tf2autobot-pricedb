@@ -225,24 +225,47 @@ test('validates skipItemsInTrade cancelOfferAfterMinutes', () => {
     cleanPath(path.dirname(optionsPath));
 });
 
-test('loads NextCrit options', () => {
+test('loads EveryDay options', () => {
     let result = Options.loadOptions({ steamAccountName: 'abc123' });
-    expect(result.nextCritEnable).toBeTruthy();
-    expect(result.nextCritApiKey).toEqual('');
-    expect(result.nextCritAllowSelfSigned).toBeFalsy();
+    expect(result.everyDayEnable).toBeTruthy();
+    expect(result.everyDayApiKey).toEqual('');
+    expect(result.everyDayAllowSelfSigned).toBeFalsy();
     process.env.NEXT_CRIT_ENABLE = 'true';
-    process.env.NEXT_CRIT_API_KEY = 'nextcrit-test-key';
+    process.env.NEXT_CRIT_API_KEY = 'everyd-test-key';
     process.env.NEXT_CRIT_ALLOW_SELF_SIGNED = 'true';
     try {
         result = Options.loadOptions({ steamAccountName: 'abc123' });
-        expect(result.nextCritEnable).toBeTruthy();
-        expect(result.nextCritApiKey).toEqual('nextcrit-test-key');
-        expect(result.nextCritAllowSelfSigned).toBeTruthy();
+        expect(result.everyDayEnable).toBeTruthy();
+        expect(result.everyDayApiKey).toEqual('everyd-test-key');
+        expect(result.everyDayAllowSelfSigned).toBeTruthy();
     } finally {
         delete process.env.NEXT_CRIT_ENABLE;
         delete process.env.NEXT_CRIT_API_KEY;
         delete process.env.NEXT_CRIT_ALLOW_SELF_SIGNED;
     }
+});
+
+test.each(['true', 'false'])('prefers EVERY_DAY variables over NEXT_CRIT variables (%s)', enabled => {
+    process.env.EVERY_DAY_ENABLE = enabled;
+    process.env.EVERY_DAY_API_KEY = 'everyday-key';
+    process.env.EVERY_DAY_ALLOW_SELF_SIGNED = enabled;
+    process.env.NEXT_CRIT_ENABLE = enabled === 'true' ? 'false' : 'true';
+    process.env.NEXT_CRIT_API_KEY = 'legacy-key';
+    process.env.NEXT_CRIT_ALLOW_SELF_SIGNED = process.env.NEXT_CRIT_ENABLE;
+    const result = Options.loadOptions({ steamAccountName: 'abc123' });
+    expect(result.everyDayEnable).toBe(enabled === 'true');
+    expect(result.everyDayApiKey).toBe('everyday-key');
+    expect(result.everyDayAllowSelfSigned).toBe(enabled === 'true');
+});
+
+test('loads EVERY_DAY variables without legacy variables', () => {
+    process.env.EVERY_DAY_ENABLE = 'false';
+    process.env.EVERY_DAY_API_KEY = 'everyday-key';
+    process.env.EVERY_DAY_ALLOW_SELF_SIGNED = 'true';
+    const result = Options.loadOptions({ steamAccountName: 'abc123' });
+    expect(result.everyDayEnable).toBe(false);
+    expect(result.everyDayApiKey).toBe('everyday-key');
+    expect(result.everyDayAllowSelfSigned).toBe(true);
 });
 
 test('loads journal.tf options', () => {
@@ -273,7 +296,7 @@ test('loads a subset of options', () => {
     expect(result.miscSettings.sendGroupInvite.enable).toBeFalsy();
 });
 
-test('loads saved Crit TF credentials on a later start', () => {
+test('loads saved everyday.tf credentials on a later start', () => {
     Options.loadOptions({ steamAccountName: 'abc123' });
     const apiKey = `sk_${'a'.repeat(64)}`;
     writeFileSync(
@@ -283,8 +306,8 @@ test('loads saved Crit TF credentials on a later start', () => {
     process.env.NEXT_CRIT_API_KEY = 'stale-key';
     try {
         const result = Options.loadOptions({ steamAccountName: 'abc123' });
-        expect(result.nextCritEnable).toBe(true);
-        expect(result.nextCritApiKey).toBe(apiKey);
+        expect(result.everyDayEnable).toBe(true);
+        expect(result.everyDayApiKey).toBe(apiKey);
     } finally {
         delete process.env.NEXT_CRIT_API_KEY;
     }
@@ -301,23 +324,23 @@ test('allows explicit disable even when credentials are saved', () => {
     );
     process.env.NEXT_CRIT_ENABLE = 'false';
     const result = Options.loadOptions({ steamAccountName: 'abc123' });
-    expect(result.nextCritEnable).toBe(false);
+    expect(result.everyDayEnable).toBe(false);
 });
 
 test('allows explicit disable without saved credentials', () => {
     process.env.NEXT_CRIT_ENABLE = 'false';
     const result = Options.loadOptions({ steamAccountName: 'abc123' });
-    expect(result.nextCritEnable).toBe(false);
-    expect(result.nextCritApiKey).toBe('');
+    expect(result.everyDayEnable).toBe(false);
+    expect(result.everyDayApiKey).toBe('');
 });
 
-test('allows disabling Crit TF through incoming options', () => {
-    const result = Options.loadOptions({ steamAccountName: 'abc123', nextCritEnable: false });
-    expect(result.nextCritEnable).toBe(false);
+test('allows disabling everyday.tf through incoming options', () => {
+    const result = Options.loadOptions({ steamAccountName: 'abc123', everyDayEnable: false });
+    expect(result.everyDayEnable).toBe(false);
 });
 
 test('reports malformed credentials without including their contents', () => {
     Options.loadOptions({ steamAccountName: 'abc123' });
     writeFileSync(path.join(Options.getFilesPath('abc123'), 'crit-credentials.json'), '{"apiKey":"secret-value');
-    expect(() => Options.loadOptions({ steamAccountName: 'abc123' })).toThrow('Cannot read Crit TF credentials');
+    expect(() => Options.loadOptions({ steamAccountName: 'abc123' })).toThrow('Cannot read everyday.tf credentials');
 });

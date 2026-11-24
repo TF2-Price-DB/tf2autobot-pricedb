@@ -21,7 +21,7 @@ import fs from 'fs';
 import path from 'path';
 import * as files from '../lib/files';
 import { isUsableRefreshToken } from '../lib/refreshToken';
-import { setupCrit } from '../lib/critSetup';
+import { setupEveryDay } from '../lib/everyDaySetup';
 import { getSteamMaintenanceDelay } from '../lib/steamMaintenance';
 import handleCallback from '../lib/tools/handleCallback';
 
@@ -563,7 +563,7 @@ export default class Bot {
 
     async halt(): Promise<boolean> {
         this.halted = true;
-        this.listings.stopNextCritCheckout();
+        this.listings.stopEveryDayCheckout();
         clearInterval(this.steamGamePresenceInterval);
         this.steamGamePresenceInterval = null;
 
@@ -610,7 +610,7 @@ export default class Bot {
         this.discordBot?.unhalt();
 
         this.startAutoRefreshListings();
-        this.listings.startNextCritCheckout();
+        this.listings.startEveryDayCheckout();
 
         return recreateListingsFailed;
     }
@@ -920,7 +920,7 @@ export default class Bot {
                         if (listing.intent === 1 && match !== null && !match.enabled) {
                             log.debug(`Intent sell, removed because not selling: ${match.sku}`);
                             listing.remove();
-                            this.listings.scheduleNextCritSync();
+                            this.listings.scheduleEveryDaySync();
                         }
 
                         listings[listingSKU] = (listings[listingSKU] ?? []).concat(listing);
@@ -1197,25 +1197,25 @@ export default class Bot {
                         });
                     },
                     (callback: Callback): void => {
-                        if (!this.options.nextCritEnable) return callback(null);
-                        log.info('Setting up Crit TF...');
+                        if (!this.options.everyDayEnable) return callback(null);
+                        log.info('Setting up everyday.tf...');
                         void handleCallback(
-                            setupCrit(
-                                this.options.nextCritApiKey,
+                            setupEveryDay(
+                                this.options.everyDayApiKey,
                                 this.client.steamID.getSteamID64(),
                                 cookies,
                                 getFilesPath(this.options.steamAccountName)
                             )
                                 .then(apiKey => {
-                                    this.options.nextCritApiKey = apiKey;
-                                    this.options.nextCritEnable = true;
-                                    this.listings.configureNextCrit();
-                                    log.info('Crit TF is connected; credentials saved for future starts.');
+                                    this.options.everyDayApiKey = apiKey;
+                                    this.options.everyDayEnable = true;
+                                    this.listings.configureEveryDay();
+                                    log.info('everyday.tf is connected; credentials saved for future starts.');
                                 })
                                 .catch((error: Error) => {
-                                    this.options.nextCritEnable = false;
+                                    this.options.everyDayEnable = false;
                                     log.warn(
-                                        `Crit TF setup failed: ${error.message} Continuing without Crit TF; retry setup on the next start.`
+                                        `everyday.tf setup failed: ${error.message} Continuing without everyday.tf; retry setup on the next start.`
                                     );
                                 }),
                             callback
@@ -1601,7 +1601,7 @@ export default class Bot {
                     void this.checkTradeProtectionAcknowledged();
                     this.manager.pollInterval = 10 * 1000;
                     this.setReady = true;
-                    this.listings.startNextCritCheckout();
+                    this.listings.startEveryDayCheckout();
                     this.handler.onReady();
                     this.trades.startPollWatchdog();
                     this.manager.doPoll();
@@ -1898,7 +1898,7 @@ export default class Bot {
 
         if (cachedTradeOfferUrl !== null) {
             this.tradeOfferUrl = cachedTradeOfferUrl;
-            await this.listings.syncNextCritTradeOfferToken();
+            await this.listings.syncEveryDayTradeOfferToken();
             return;
         }
 
@@ -1923,7 +1923,7 @@ export default class Bot {
 
         this.tradeOfferUrl = url;
         this.cacheTradeOfferUrl(url);
-        await this.listings.syncNextCritTradeOfferToken();
+        await this.listings.syncEveryDayTradeOfferToken();
     }
 
     private scheduleTradeOfferUrlRetry(attempt = 1): void {

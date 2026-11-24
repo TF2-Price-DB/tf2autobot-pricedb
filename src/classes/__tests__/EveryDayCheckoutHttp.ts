@@ -1,13 +1,13 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type Bot from '../Bot';
-import NextCritDriver from '../NextCritDriver';
-import NextCritCheckout from '../NextCritCheckout';
-import NextCritCheckoutCart from '../Carts/NextCritCheckoutCart';
-import NextCritBuyCheckoutCart from '../Carts/NextCritBuyCheckoutCart';
+import EveryDayDriver from '../EveryDayDriver';
+import EveryDayCheckout from '../EveryDayCheckout';
+import EveryDayCheckoutCart from '../Carts/EveryDayCheckoutCart';
+import EveryDayBuyCheckoutCart from '../Carts/EveryDayBuyCheckoutCart';
 
-jest.mock('../Carts/NextCritCheckoutCart');
-jest.mock('../Carts/NextCritBuyCheckoutCart');
+jest.mock('../Carts/EveryDayCheckoutCart');
+jest.mock('../Carts/EveryDayBuyCheckoutCart');
 jest.mock('../../lib/logger', () => ({ __esModule: true, default: { warn: jest.fn() } }));
 
 test.each(['sell', 'buy'])(
@@ -70,7 +70,7 @@ test.each(['sell', 'buy'])(
         });
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
         const port = (server.address() as AddressInfo).port;
-        const checkout = new NextCritCheckout(bot, new NextCritDriver('test-api-key', `http://127.0.0.1:${port}`));
+        const checkout = new EveryDayCheckout(bot, new EveryDayDriver('test-api-key', `http://127.0.0.1:${port}`));
         let timeout: NodeJS.Timeout;
         try {
             checkout.start();
@@ -83,7 +83,7 @@ test.each(['sell', 'buy'])(
             expect(received).toEqual({ token, apiKey: 'test-api-key', accept: 'text/event-stream' });
             expect(enqueue).toHaveBeenCalledTimes(1);
             if (side === 'sell') {
-                expect(NextCritCheckoutCart).toHaveBeenCalledWith(
+                expect(EveryDayCheckoutCart).toHaveBeenCalledWith(
                     expect.anything(),
                     'trade-token',
                     bot,
@@ -91,7 +91,7 @@ test.each(['sell', 'buy'])(
                     ['101']
                 );
             } else {
-                expect(NextCritBuyCheckoutCart).toHaveBeenCalledWith(
+                expect(EveryDayBuyCheckoutCart).toHaveBeenCalledWith(
                     expect.anything(),
                     'trade-token',
                     bot,

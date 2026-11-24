@@ -409,7 +409,7 @@ export default class MyHandler extends Handler {
                             return resolve();
                         }
 
-                        // Remove backpack.tf listings first and then crit.tf listings
+                        // Remove backpack.tf listings first and then everyday.tf listings
                         this.bot.listings
                             .removeAll()
                             .catch((err: Error) =>

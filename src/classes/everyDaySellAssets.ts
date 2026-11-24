@@ -1,12 +1,12 @@
 import type Bot from './Bot';
 import type { Entry } from './Pricelist';
-import type { NextCritSellAsset } from './NextCritDriver';
+import type { EveryDaySellAsset } from './EveryDayDriver';
 
 type SellGroup = { entry: Entry; assetIds: string[]; pendingSales: number };
 
 /** Select every tradable asset covered by an enabled sell entry, up to its stock limit. */
-export default function nextCritSellAssets(bot: Bot, forCheckout = false): NextCritSellAsset[] {
-    const assets: NextCritSellAsset[] = [];
+export default function everyDaySellAssets(bot: Bot, forCheckout = false): EveryDaySellAsset[] {
+    const assets: EveryDaySellAsset[] = [];
     for (const [priceKey, { entry, assetIds, pendingSales }] of collectSellGroups(bot, forCheckout)) {
         const amountCanSell = bot.inventoryManager.amountCanTrade({ priceKey, tradeIntent: 'selling' });
         // Outgoing offers still appear in inventory, but consume the checkout stock budget.

@@ -165,7 +165,7 @@ export default async function sendTradeSummary(
 
     const botLinks = misc.note
         ? misc.note
-        : `[Backpack.tf](https://backpack.tf/profiles/${botInfo.steamID.getSteamID64()}) · [crit.tf](https://crit.tf/inventory/${botInfo.steamID.getSteamID64()})`;
+        : `[Backpack.tf](https://backpack.tf/profiles/${botInfo.steamID.getSteamID64()}) · [everyday.tf](https://everyday.tf/inventory/${botInfo.steamID.getSteamID64()})`;
 
     const keyRateMetal = bot.pricelist.getKeyPrice.metal;
     const profitData = collectItemProfits(offer, bot);
@@ -183,7 +183,7 @@ export default async function sendTradeSummary(
     const partnerLine = misc.showQuickLinks
         ? `**[${partnerDisplayName}](${links.steam}) | [backpack.tf](${
               links.bptf
-          }) | [crit.tf](https://crit.tf/inventory/${offer.partner.toString()}) | [rep.tf](${links.reptf})**`
+          }) | [everyday.tf](https://everyday.tf/inventory/${offer.partner.toString()}) | [rep.tf](${links.reptf})**`
         : `**[${partnerDisplayName}](${links.steam})**`;
     const headerBlock = [`### ${title}`, partnerLine].join('\n');
 
@@ -625,7 +625,7 @@ async function sendLegacyTradeSummary(
               }`
             : '',
         misc.note ||
-            `[View my backpack](https://backpack.tf/profiles/${botInfo.steamID.getSteamID64()}) · [crit.tf](https://crit.tf/inventory/${botInfo.steamID.getSteamID64()})`
+            `[View my backpack](https://backpack.tf/profiles/${botInfo.steamID.getSteamID64()}) · [everyday.tf](https://everyday.tf/inventory/${botInfo.steamID.getSteamID64()})`
     ].filter(Boolean);
 
     const webhook: Webhook = {
@@ -648,7 +648,10 @@ async function sendLegacyTradeSummary(
                     )}\n\n` +
                     (tSum.showOfferMessage && message.length > 0 ? `${offerMessageLabel} "${message}"\n\n` : '') +
                     (misc.showQuickLinks
-                        ? `${quickLinks(t.replace.specialChar(details.personaName), links)} | [crit.tf](https://crit.tf/inventory/${offer.partner.toString()})\n`
+                        ? `${quickLinks(
+                              t.replace.specialChar(details.personaName),
+                              links
+                          )} | [everyday.tf](https://everyday.tf/inventory/${offer.partner.toString()})\n`
                         : ''),
                 fields: [
                     { name: '__Item list__', value: itemList.replace(/@/g, '') },
@@ -996,7 +999,9 @@ function buildTradeCardPrices(
     const paymentPriceSkus = recordedSkus.filter(sku => !nonPureTradedSkus.includes(sku));
     if (missingFocusSkus.length === 1 && paymentPriceSkus.length > 0) {
         const keyRateMetal = bot.pricelist.getKeyPrice.metal;
-        const focusPriceSku = paymentPriceSkus.sort((a, b) => priceValue(prices[b], keyRateMetal) - priceValue(prices[a], keyRateMetal))[0];
+        const focusPriceSku = paymentPriceSkus.sort(
+            (a, b) => priceValue(prices[b], keyRateMetal) - priceValue(prices[a], keyRateMetal)
+        )[0];
         cardPrices[missingFocusSkus[0]] = prices[focusPriceSku];
     }
 

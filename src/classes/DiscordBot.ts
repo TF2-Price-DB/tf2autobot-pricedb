@@ -315,7 +315,12 @@ export default class DiscordBot {
                     {
                         type: 17,
                         accent_color: Number(this.bot.options.discordWebhook.embedColor),
-                        components: [{ type: 12, items: [{ media: { url: 'attachment://price-card.png' } }] }]
+                        components: [
+                            { type: 12, items: [{ media: { url: 'attachment://price-card.png' } }] },
+                            ...(entry.isPartialPriced
+                                ? [{ type: 10, content: '📈 Partial Price Update (PPU) is affecting this price.' }]
+                                : [])
+                        ]
                     },
                     {
                         type: 1,

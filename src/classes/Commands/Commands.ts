@@ -592,6 +592,10 @@ export default class Commands {
             reply += ` (price last updated ${dayjs.unix(match.time).fromNow()})`;
         }
 
+        if (match.isPartialPriced) {
+            reply += '\n📈 Partial Price Update (PPU) is affecting this price.';
+        }
+
         if (steamID.redirectAnswerTo instanceof DiscordMessage && this.bot.discordBot) {
             const stock = this.bot.inventoryManager.getInventory.getAmount({
                 priceKey: match.id ?? match.sku,

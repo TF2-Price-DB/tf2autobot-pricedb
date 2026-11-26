@@ -302,6 +302,12 @@ export interface AssetidInPricelist {
 export default class Pricelist extends EventEmitter {
     private prices: PricesObject = {};
 
+    private loaded = false;
+
+    get isLoaded(): boolean {
+        return this.loaded;
+    }
+
     private marketPrices: Record<string, BuyAndSell> = {};
 
     get getLength(): number {
@@ -1082,6 +1088,8 @@ export default class Pricelist extends EventEmitter {
         if (errors !== null) {
             throw new Error(errors.join(', '));
         }
+
+        this.loaded = true;
 
         this.cacheAssetidInPricelist();
         this.checkCacheAssetidInPricelist();

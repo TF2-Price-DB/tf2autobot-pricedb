@@ -2726,6 +2726,11 @@ export default class MyHandler extends Handler {
     }
 
     private async savePricelist(pricelist: PricesObject): Promise<void> {
+        // A startup failure can trigger shutdown before the saved entries have been loaded.
+        if (!this.bot.pricelist?.isLoaded) {
+            return;
+        }
+
         await files.writeFile(this.paths.files.pricelist, pricelist, true).catch(err => {
             log.warn('Failed to save pricelist: ', err);
         });

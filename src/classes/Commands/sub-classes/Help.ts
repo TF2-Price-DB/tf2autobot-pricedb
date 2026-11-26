@@ -11,6 +11,11 @@ export default class HelpCommands {
         const isAdmin = this.bot.isAdmin(steamID);
         const isCustomPricer = this.bot.pricelist.isUseCustomPricer;
         const everyDayHelp = this.everyDayHelp(prefix, isAdmin);
+        const ppuHelp = isAdmin
+            ? '\n\n✨=== Partial Price Update (PPU) ===✨' +
+              `\n- ${prefix}ppu [limit=<number>] - List currently partially priced items. Use limit=-1 to show all.` +
+              `\n- ${prefix}ppurecalc - Recalculate PPU protection from purchase history and raise sell prices below the protected minimum. Requires PPU to be enabled.`
+            : '';
 
         if (steamID instanceof SteamID && steamID.redirectAnswerTo && steamID.type === 0) {
             return this.bot.sendMessage(
@@ -34,7 +39,8 @@ export default class HelpCommands {
                         `discord - Get a link to join TF2Autobot and/or the owner's discord server.`,
                         `more - Show more available commands list.`
                     ].join(`\n- ${prefix}`) +
-                    everyDayHelp
+                    everyDayHelp +
+                    ppuHelp
             );
         }
 
@@ -93,10 +99,10 @@ export default class HelpCommands {
                         `get (sku|name|defindex|item|id)=<a> - Get raw information about a pricelist entry`,
                         `getAll [limit=<number>] - Get a list of all items exist in your pricelist. Set limit=-1 to show all`,
                         `find <Listing-parameters>=<value>[&limit=<value>] - Get the list of filtered items detail based on the parameters 🔍`,
-                        `ppu [limit=<number>] - Get a list of items that is currently has Partial Price Update enabled`,
                         `getSlots or ${prefix}listings - Get current used listings slot per cap count.`,
                         `groups - Get a list of groups in your pricelist 📜`
-                    ].join(`\n- ${prefix}`)
+                    ].join(`\n- ${prefix}`) +
+                    ppuHelp
             );
 
             await timersPromises.setTimeout(2000);

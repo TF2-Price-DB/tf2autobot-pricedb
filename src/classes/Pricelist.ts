@@ -755,6 +755,19 @@ export default class Pricelist extends EventEmitter {
         this.marketPrices[sku] = { buy: new Currencies(prices.buy), sell: new Currencies(prices.sell) };
     }
 
+    /** Restore verified remaining FIFO lots and reapply the normal PPU rules to a fresh market quote. */
+    repairPurchaseHistory(priceKey: string, history: PurchaseRecord[], quote: GetItemPriceResponse): void {
+        const entry = this.getPrice({ priceKey, onlyEnabled: false });
+        const market = { buy: new Currencies(quote.buy), sell: new Currencies(quote.sell) };
+        entry.purchaseHistory = history;
+        entry.isPartialPriced = false;
+        entry.partialPriceTime = null;
+        entry.lastInStockTime = Math.floor(Date.now() / 1000);
+        this.rememberMarketPrices(entry.sku, market);
+        this.applyAutopriceUpdate(entry, market, quote.time);
+        this.priceChanged(priceKey, entry);
+    }
+
     repriceAfterFifoSale(priceKey: string, currentStock: number): void {
         const entry = this.getPrice({ priceKey, onlyEnabled: false });
         const ppu = this.options.pricelist.partialPriceUpdate;

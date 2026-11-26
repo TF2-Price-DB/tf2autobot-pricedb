@@ -14,7 +14,8 @@ export default class HelpCommands {
         const ppuHelp = isAdmin
             ? '\n\n✨=== Partial Price Update (PPU) ===✨' +
               `\n- ${prefix}ppu [limit=<number>] - List currently partially priced items. Use limit=-1 to show all.` +
-              `\n- ${prefix}ppurecalc - Recalculate PPU protection from purchase history and raise sell prices below the protected minimum. Requires PPU to be enabled.`
+              `\n- ${prefix}ppurecalc - Recalculate PPU protection from purchase history and raise sell prices below the protected minimum. Requires PPU to be enabled.` +
+              `\n- ${prefix}ppurepair [sku=<sku>] - Rebuild PPU history from remaining FIFO costs after restoring a pricelist, then reprice. Skips stock mismatches; preserves purchase dates and PPU expiry.`
             : '';
 
         if (steamID instanceof SteamID && steamID.redirectAnswerTo && steamID.type === 0) {

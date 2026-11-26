@@ -99,6 +99,7 @@ const parameterCommands = new Set([
     'use',
     'ppu',
     'ppurecalc',
+    'ppurepair',
     'autoadd'
 ]);
 const itemCommands = new Set(['price', 'pc', 'buy', 'b', 'sell', 's', 'buycart', 'sellcart', 'stock', 'itemstats']);

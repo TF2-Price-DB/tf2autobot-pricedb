@@ -289,6 +289,8 @@ export default class Commands {
                 void this.pManager.partialPriceUpdateCommand(steamID, message);
             } else if (command === 'ppurecalc' && isAdmin) {
                 void this.pManager.ppuRecalcCommand(steamID);
+            } else if (command === 'ppurepair' && isAdmin) {
+                void this.pManager.ppuRepairCommand(steamID, message);
             } else if (['getslots', 'listings'].includes(command) && isAdmin) {
                 void this.pManager.getSlotsCommand(steamID);
             } else if (command === 'groups' && isAdmin) {

@@ -16,6 +16,7 @@ import Pricelist, { Entry, EntryData, PricelistChangedSource } from '../../Price
 import validator from '../../../lib/validator';
 import { testPriceKey } from '../../../lib/tools/export';
 import IPricer from '../../IPricer';
+import { getFifoCostBasis } from '../../InventoryCostBasis';
 import { Currency } from 'src/types/TeamFortress2';
 import type { StockCardEntry } from '../../DiscordWebhook/tradeCard/renderStockCards';
 
@@ -2339,6 +2340,117 @@ export default class PricelistManagerCommands {
         }
 
         PricelistManagerCommands.isSending = false;
+    }
+
+    async ppuRepairCommand(steamID: SteamID, message: string): Promise<void> {
+        if (PricelistManagerCommands.isSending) {
+            return this.bot.sendMessage(steamID, '❌ Please wait.');
+        }
+        const args = message.includes(' ') ? CommandParser.removeCommand(message).trim() : '';
+        const params = args ? CommandParser.parseParams(args) : {};
+        if (
+            args &&
+            (Object.keys(params).length !== 1 ||
+                typeof params.sku !== 'string' ||
+                !testPriceKey(params.sku) ||
+                Pricelist.isAssetId(params.sku))
+        ) {
+            return this.bot.sendMessage(steamID, '❌ Use ppurepair with no parameters, or ppurepair sku=<sku>.');
+        }
+        if (!this.bot.options.pricelist.partialPriceUpdate.enable) {
+            return this.bot.sendMessage(steamID, '❌ Enable Partial Price Update before repairing its history.');
+        }
+        if (!this.bot.inventoryCostBasis) {
+            return this.bot.sendMessage(steamID, '❌ No FIFO cost-basis tracker is available.');
+        }
+
+        PricelistManagerCommands.isSending = true;
+        let repaired = 0;
+        const skipped: string[] = [];
+        this.bot.sendMessage(steamID, '⌛ Rebuilding PPU history from remaining FIFO costs...');
+        try {
+            const prices = this.bot.pricelist.getPrices;
+            const priceKeys = params.sku ? [params.sku as string] : Object.keys(prices);
+            for (const priceKey of priceKeys) {
+                const entry = prices[priceKey];
+                if (
+                    !entry?.enabled ||
+                    !entry.autoprice ||
+                    entry.id ||
+                    ['5000;6', '5001;6', '5002;6', '5021;6'].includes(entry.sku)
+                ) {
+                    if (params.sku) skipped.push(`${priceKey}: no enabled automatic SKU entry`);
+                    continue;
+                }
+                // SKU-level FIFO cannot tell which costs belong to individually priced assets.
+                if (Object.values(prices).some(other => other.id && other.sku === entry.sku)) {
+                    skipped.push(`${priceKey}: individually priced assets need manual review`);
+                    continue;
+                }
+                try {
+                    const quote = await this.priceSource.getPrice(entry.sku);
+                    if (
+                        !quote.buy ||
+                        !quote.sell ||
+                        !Number.isFinite(quote.time) ||
+                        new Currencies(quote.buy).toValue(this.bot.pricelist.getKeyPrice.metal) < 0 ||
+                        new Currencies(quote.sell).toValue(this.bot.pricelist.getKeyPrice.metal) <=
+                            new Currencies(quote.buy).toValue(this.bot.pricelist.getKeyPrice.metal)
+                    ) {
+                        throw new Error('no valid current market price');
+                    }
+                    // Read stock and FIFO after the network request so trades during it are included.
+                    const stock = this.bot.inventoryManager.getInventory.getAmount({
+                        priceKey,
+                        includeNonNormalized: false,
+                        tradableOnly: true
+                    });
+                    const lots = this.bot.inventoryCostBasis.getAllEntries().filter(lot => lot.sku === entry.sku);
+                    if (this.bot.pricelist.getPrice({ priceKey, onlyEnabled: false }) !== entry) {
+                        throw new Error('pricelist entry changed during repair; retry');
+                    }
+                    if (stock === 0 || lots.length !== stock) {
+                        skipped.push(`${priceKey}: ${lots.length} FIFO records for ${stock} in stock`);
+                        continue;
+                    }
+                    const keyRate = this.bot.pricelist.getKeyPrice.metal;
+                    const history = lots.map(lot => {
+                        const cost = getFifoCostBasis(lot);
+                        const value = cost.keys * keyRate + cost.metal;
+                        if (
+                            !lot.tradeId ||
+                            lot.tradeId === 'ESTIMATE' ||
+                            !Number.isFinite(value) ||
+                            value < 0 ||
+                            !Number.isFinite(lot.timestamp) ||
+                            lot.timestamp <= 0 ||
+                            lot.timestamp > Date.now()
+                        ) {
+                            throw new Error('missing or estimated FIFO cost/date');
+                        }
+                        return {
+                            quantity: 1,
+                            pricePaid: Currencies.toCurrencies(Currencies.toScrap(value), keyRate).toJSON(),
+                            timestamp: Math.floor(lot.timestamp / 1000)
+                        };
+                    });
+                    this.bot.pricelist.repairPurchaseHistory(priceKey, history, quote);
+                    await this.bot.handler.onPricelist(this.bot.pricelist.getPrices);
+                    repaired++;
+                } catch (err) {
+                    skipped.push(`${priceKey}: ${(err as Error).message}`);
+                }
+            }
+            this.bot.sendMessage(
+                steamID,
+                `✅ PPU repair complete: ${repaired} entries repaired; ${skipped.length} skipped.` +
+                    '\nOriginal purchase dates and configured PPU expiry, exclusions and stock limits still apply.' +
+                    (skipped.length ? `\n${skipped.slice(0, 10).join('\n')}` : '') +
+                    (skipped.length > 10 ? `\n... and ${skipped.length - 10} more skipped entries.` : '')
+            );
+        } finally {
+            PricelistManagerCommands.isSending = false;
+        }
     }
 
     async ppuRecalcCommand(steamID: SteamID): Promise<void> {

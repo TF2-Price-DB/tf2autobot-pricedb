@@ -2702,7 +2702,7 @@ export default class MyHandler extends Handler {
     }
 
     onPollData(pollData: PollData): void {
-        files.writeFile(this.paths.files.pollData, pollData, true).catch(err => {
+        files.writeLatestJson(this.paths.files.pollData, pollData).catch(err => {
             log.warn('Failed to save polldata: ', err);
         });
     }

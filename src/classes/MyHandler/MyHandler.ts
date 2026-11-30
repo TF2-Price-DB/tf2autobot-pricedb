@@ -2825,7 +2825,7 @@ export default class MyHandler extends Handler {
         }
     }
 
-    onItemBroadcast(message: string, username: string, wasDestruction: boolean, defindex: number): void {
+    onItemBroadcast(message: string | null, username: string, wasDestruction: boolean, defindex: number): void {
         if (
             this.opt.discordWebhook.sendTf2Events.itemBroadcast.enable &&
             this.opt.discordWebhook.sendTf2Events.itemBroadcast.url !== ''

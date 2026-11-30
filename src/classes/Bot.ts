@@ -348,7 +348,7 @@ export default class Bot {
         // ECP --END--
 
         this.bptf = new BptfLogin();
-        this.tf2 = new TF2(this.client);
+        this.tf2 = new TF2(this.client, { loadItemSchema: false });
         this.friends = new Friends(this);
         this.groups = new Groups(this);
         this.trades = new Trades(this);

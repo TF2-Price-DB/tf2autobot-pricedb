@@ -6,13 +6,18 @@ import { timeNow } from '../../lib/tools/time';
 
 export default function sendTf2ItemBroadcast(
     bot: Bot,
-    message: string,
+    message: string | null,
     username: string,
     wasDestruction: boolean,
     defindex: number
 ): void {
     const opt = bot.options.discordWebhook;
     const botInfo = bot.handler.getBotInfo;
+    const broadcastMessage =
+        message ||
+        `${username} has ${wasDestruction ? 'destroyed' : 'created'} ${
+            bot.schema.getItemByDefindex(defindex)?.item_name ?? `item #${defindex}`
+        }.`;
 
     const webhook: Webhook = {
         username: opt.displayName || botInfo.name,
@@ -26,7 +31,7 @@ export default function sendTf2ItemBroadcast(
                     icon_url: 'https://wiki.teamfortress.com/w/images/4/41/Team_Fortress_2.png'
                 },
                 title: '__Item Broadcast__',
-                description: `\`\`\`${message}\`\`\``,
+                description: `\`\`\`${broadcastMessage}\`\`\``,
                 fields: [
                     {
                         name: '__Raw data__',

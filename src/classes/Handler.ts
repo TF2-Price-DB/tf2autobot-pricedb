@@ -282,7 +282,7 @@ export default abstract class Handler {
      * @param wasDestruction -
      * @param defindex -
      */
-    onItemBroadcast(message: string, username: string, wasDestruction: boolean, defindex: number): void {
+    onItemBroadcast(message: string | null, username: string, wasDestruction: boolean, defindex: number): void {
         // empty function
     }
 }

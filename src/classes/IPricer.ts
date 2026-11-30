@@ -21,6 +21,8 @@ export default interface IPricer {
 
     getPricelist(): Promise<GetPricelistResponse>;
 
+    getBulkPrices?(skus: string[]): Promise<Item[]>;
+
     get isPricerConnecting(): boolean;
 
     connect(enabled: boolean): void;

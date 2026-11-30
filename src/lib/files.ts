@@ -7,6 +7,70 @@ import { exponentialBackoff } from './helpers';
 
 let filesBeingSaved = 0;
 
+interface LatestJsonWrite {
+    data: unknown;
+    promise: Promise<void>;
+    resolve: () => void;
+    reject: (err: unknown) => void;
+}
+
+interface LatestJsonQueue {
+    pending?: LatestJsonWrite;
+}
+
+const latestJsonQueues = new Map<string, LatestJsonQueue>();
+
+/**
+ * Persist the latest state with one active write and one replaceable pending save per path.
+ * Pending callers share a promise resolved after their state or a newer state is written.
+ * Pending data is held by reference and serialized only when its write starts.
+ */
+export function writeLatestJson(p: string, data: unknown): Promise<void> {
+    const filename = path.resolve(p);
+    let queue = latestJsonQueues.get(filename);
+    if (queue?.pending) {
+        queue.pending.data = data;
+        return queue.pending.promise;
+    }
+
+    const isNewQueue = queue === undefined;
+    if (isNewQueue) {
+        queue = {};
+        latestJsonQueues.set(filename, queue);
+        // Include the whole queue in shutdown flushing, including time between physical writes.
+        filesBeingSaved++;
+    }
+
+    let resolve: () => void;
+    let reject: (err: unknown) => void;
+    const promise = new Promise<void>((onResolve, onReject) => {
+        resolve = onResolve;
+        reject = onReject;
+    });
+    queue.pending = { data, promise, resolve, reject };
+    if (isNewQueue) void drainLatestJson(filename, queue);
+    return promise;
+}
+
+async function drainLatestJson(filename: string, queue: LatestJsonQueue): Promise<void> {
+    try {
+        while (queue.pending) {
+            const write = queue.pending;
+            queue.pending = undefined;
+            try {
+                await writeFile(filename, write.data, true);
+                write.resolve();
+            } catch (err) {
+                write.reject(err);
+                // A failed write must not discard a newer pending state or poison future saves.
+            }
+        }
+    } finally {
+        latestJsonQueues.delete(filename);
+        filesBeingSaved--;
+    }
+}
+
 export function readFile(p: string, json: boolean): Promise<any> {
     return new Promise((resolve, reject) => {
         if (!fs.existsSync(p)) {
@@ -66,8 +130,10 @@ export function writeFile(p: string, data: unknown, json: boolean): Promise<void
 
         function writeToFile(): void {
             filesBeingSaved++;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-            writeFileAtomic(p, write, { encoding: 'utf8' }, err => {
+            let finished = false;
+            const finish = (err?: Error): void => {
+                if (finished) return;
+                finished = true;
                 filesBeingSaved--;
 
                 if (err) {
@@ -75,7 +141,13 @@ export function writeFile(p: string, data: unknown, json: boolean): Promise<void
                 }
 
                 return resolve(null);
-            });
+            };
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+                writeFileAtomic(p, write, { encoding: 'utf8' }, finish);
+            } catch (err) {
+                finish(err as Error);
+            }
         }
     });
 }

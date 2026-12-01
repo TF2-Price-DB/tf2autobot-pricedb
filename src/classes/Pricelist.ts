@@ -1308,7 +1308,16 @@ export default class Pricelist extends EventEmitter {
         for (let start = 0; start < priceKeys.length; start += batchSize) {
             const batch = priceKeys.slice(start, start + batchSize);
             const skus = [...new Set(batch.map(key => old[key].sku))];
-            const prices = await this.priceSource.getBulkPrices(skus);
+            let prices: Item[];
+            try {
+                prices = await this.priceSource.getBulkPrices(skus);
+            } catch (err) {
+                log.warn(
+                    `Failed to refresh stale prices for batch ${start / batchSize + 1} (${skus.length} SKUs):`,
+                    err
+                );
+                continue;
+            }
             yield { priceKeys: batch, prices };
         }
     }
@@ -1401,7 +1410,7 @@ export default class Pricelist extends EventEmitter {
                     const lastUpdateTime = oldestPurchaseTime ?? currPrice.partialPriceTime ?? currPrice.time;
                     const isNotExceedThreshold =
                         Math.floor(Date.now() / 1000) - lastUpdateTime < ppu.thresholdInSeconds;
-                    const isNotExcluded = !excludedSKU.includes(sku);
+                    const isNotExcluded = !excludedSKU.includes(currPrice.sku);
 
                     //review max restriction
                     const maxRestrictionMet = ppu.removeMaxRestriction
@@ -1493,7 +1502,7 @@ export default class Pricelist extends EventEmitter {
                 }
             }
         } finally {
-            // Earlier batches may have updated entries before a later request failed.
+            // Preserve prices already updated if processing a later batch fails.
             if (pricesChanged) {
                 this.emit('pricelist', this.prices);
             }

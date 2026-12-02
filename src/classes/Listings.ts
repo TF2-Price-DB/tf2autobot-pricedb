@@ -19,6 +19,7 @@ import { DictItem } from './Inventory';
 import { PaintedNames } from './Options';
 import ListingManager from '@tf2autobot/bptf-listings';
 import getAttachmentName from '../lib/tools/getAttachmentName';
+import truncateDetails from '../lib/tools/truncateDetails';
 import filterAxiosError from '@tf2autobot/filter-axios-error';
 
 /**
@@ -1209,8 +1210,9 @@ export default class Listings {
                 }
             }
 
-            // else if still more than 200 characters, we cut to at least 200 characters.
-            return details.substring(0, 200);
+            // else if still more than 200 characters, cut to at most 200 UTF-16 units
+            // without splitting a surrogate pair (backpack.tf ignores the whole batch otherwise).
+            return truncateDetails(details, 200);
         }
 
         return string;

@@ -96,7 +96,7 @@ For example `!buy Burning Team Captain` becomes `buy_burning_team_captain` which
 -   `%max_stock%` - displays the maximum capacity of the item in the bot's inventory.
 -   `%current_stock%` - displays the current count of the item in the bot's inventory.
 -   `%pricedb_item%` - displays the URL of the item.
--   `%crit_listing%` - displays the item's crit.tf page, e.g. `https://crit.tf/item/4` for a Mann Co. Supply Crate Key. Works in buy/sell templates and custom item notes. Links are resolved from crit.tf's public HAT mapping, cached for one hour, and filled in automatically after loading. An unresolved item produces an empty value.
+-   `%everyday_listing%` (legacy alias: `%crit_listing%`) - displays the item's everyday.tf page, e.g. `https://everyday.tf/item/4` for a Mann Co. Supply Crate Key. Works in buy/sell templates and custom item notes. Links are resolved from everyday.tf's public HAT mapping, cached for one hour, and filled in automatically after loading. An unresolved item produces an empty value.
 
 This results in listings like the below
 
@@ -140,13 +140,13 @@ Look at the example [options.json](.example/options.json) for where this should 
 If upgrading, rename your existing `polldata.json` to `polldata.old.json` otherwise historical data will skew !stats (optional)
 The new stats system uses new logic to track profit by recording keys and metal separately to prevent point in time issues. These are used to provide estimated profit/loss with the !stats command. This change is backwards compatible with Autobot.
 
-### crit.tf configuration
+### everyday.tf configuration
 
-Crit TF uses the current listing and checkout integration, enabled by default with `NEXT_CRIT_ENABLE=true`. On startup, the bot uses its Steam web session to set up a Crit TF API key when needed and saves the credentials for future restarts. An existing key can be supplied with `NEXT_CRIT_API_KEY`.
+everyday.tf uses the EveryDay listing and checkout integration, enabled by default with `EVERY_DAY_ENABLE=true`. On startup, the bot uses its Steam web session to set up an everyday.tf API key when needed and saves the credentials for future restarts. An existing key can be supplied with `EVERY_DAY_API_KEY`. Existing `crit-credentials.json` files continue to work.
 
-Set `NEXT_CRIT_ENABLE=false` to disable the integration.
+Set `EVERY_DAY_ENABLE=false` to disable the integration. `EVERY_DAY_ENABLE`, `EVERY_DAY_API_KEY`, and `EVERY_DAY_ALLOW_SELF_SIGNED` take precedence over their legacy `NEXT_CRIT_*` equivalents when both are set. Saved credentials retain their existing priority over configured API keys.
 
-`%crit_listing%` links to the individual item's Crit TF page.
+`%everyday_listing%` links to the individual item's everyday.tf page. `%crit_listing%` remains supported as an alias.
 
 ---
 
@@ -228,24 +228,37 @@ killstreakers, strange parts, strange filters, loaner status, conflicting fields
 or unsupported multiple attributes are rejected rather than losing those details.
 Use an asset ID when you need to target an individual inventory item.
 
-### NextCrit listings
+### EveryDay listings
 
-Set `NEXT_CRIT_ENABLE=true` and `NEXT_CRIT_API_KEY` to a long-lived API key for
-this bot's account on [next.crittf.tf](https://next.crittf.tf). The integration is
-disabled by default. While NextCrit uses a self-signed certificate, also set
-`NEXT_CRIT_ALLOW_SELF_SIGNED=true`; this disables certificate verification only
-for the NextCrit client. It lists every eligible tradable inventory asset up to
+Set `EVERY_DAY_ENABLE=true` and optionally supply `EVERY_DAY_API_KEY` with a long-lived API key for
+this bot's account on [everyday.tf](https://everyday.tf). The integration is
+enabled by default. For a deployment using a self-signed certificate, set
+`EVERY_DAY_ALLOW_SELF_SIGNED=true`; this disables certificate verification only
+for the EveryDay client. It lists every eligible tradable inventory asset up to
 each sell entry's stock limit, including assets with individual prices. Assets
 reserved in active trades are skipped when skipItemsInTrade is enabled. It
 updates prices, removes withdrawn or sold assets, and deletes all of the
-account's NextCrit buy and sell listings when the bot halts or removes all listings.
+account's EveryDay buy and sell listings when the bot halts or removes all listings.
 Use a dedicated account for the bot if you also manage listings manually.
+
+Use `!edy` for the bot's everyday.tf inventory. Admins can list active auctions
+with `!edylist`, start one with `!edyadd sku=<sku>&hours=2&start.keys=50&end.keys=42`,
+and cancel one with `!edydel sku=<sku>`. Each auction command accepts `assetid=`,
+`sku=`, or `name=`. SKU and name select the oldest eligible asset for create or
+cancel. Use `assetid=` to choose a different copy. Set `start.metal` or `end.metal`
+in refined if needed. Omit the start price to use the current EveryDay listing price.
+The bot starts price updates 45 seconds
+before they are due, rounds the metal down to whole scrap, and uses the auction price for that asset's
+checkout. The shared pricelist and PPU purchase history are untouched. The
+regular listing price returns when the auction expires or is cancelled.
+While an asset is in an auction, the bot withdraws its backpack.tf sell listing.
+Auction price drops only update EveryDay.
 
 The driver exchanges the API key for a short-lived Bearer token and renews it
 automatically. Prices use integer keys and half-scrap (18 half-scrap per refined).
-NextCrit resolves HAT Version Z from the asset in its inventory; sell requests
+EveryDay resolves HAT Version Z from the asset in its inventory; sell requests
 send asset IDs rather than SKUs or locally generated HATs. Before publishing,
-the bot checks NextCrit's cached inventory with a one-hour maximum age. If the
+the bot checks EveryDay's cached inventory with a one-hour maximum age. If the
 cache is unavailable or any asset is missing, it forces an uncached inventory
 refresh and verifies the assets are present before sending the listing request. Failed
 publishes are retried on subsequent listing checks.
@@ -253,7 +266,7 @@ publishes are retried on subsequent listing checks.
 Buy listings are generated from enabled buy and bank entries, even when the bot
 has no matching inventory assets. They use the buy price and remaining stock
 capacity, with unlimited stock represented as 65,535. Finite quantities pass
-through unchanged; NextCrit validates their integer widths. The filterCantAfford
+through unchanged; EveryDay validates their integer widths. The filterCantAfford
 setting also applies to buy listings. Changes to price, stock,
 intent, and enabled status are synchronized on listing checks.
 
@@ -267,7 +280,7 @@ Strange quality remains explicit in the market name; the API has no ignored
 field for secondary quality normalization. Buy entries for specific craft numbers
 are skipped because HAT Version Z cannot express them.
 
-When NextCrit is enabled, the ready bot also listens to `/api/events/v2` for
+When EveryDay is enabled, the ready bot also listens to `/api/events/v2` for
 instant buy and sell checkout. It validates the requester's Steam trade URL.
 Sell checkout queues a normal UserCart for the exact asset IDs requested. The cart verifies advertised
 prices, stock limits (including pending outgoing sales), and asset availability
@@ -285,7 +298,7 @@ buy checkout and does not send seller asset IDs.
 
 The SSE connection reconnects after disconnects, renewing expired listener
 tokens during authentication. A healthy stream stays open across token expiry,
-which NextCrit checks only when establishing a connection.
-It stops when the bot halts or shuts down and resumes on unhalt. NextCrit's
+which EveryDay checks only when establishing a connection.
+It stops when the bot halts or shuts down and resumes on unhalt. EveryDay's
 current event stream does not replay requests missed while disconnected; the
 buyer can retry checkout after the bot reconnects.

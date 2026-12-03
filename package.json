@@ -1,6 +1,6 @@
 {
     "name": "tf2autobot-pricedb-io",
-    "version": "6.2.2",
+    "version": "6.3.0",
     "description": "Fully automated TF2 trading bot advertising on www.backpack.tf using prices from www.pricedb.io",
     "main": "dist/app.js",
     "scripts": {
@@ -36,7 +36,7 @@
         "@tf2autobot/filter-axios-error": "^1.5.6",
         "@tf2autobot/jsonlint": "^1.0.0",
         "@tf2autobot/steamcommunity": "^3.50.9",
-        "@tf2autobot/tf2": "^1.4.0",
+        "@tf2autobot/tf2": "github:TF2-Price-DB/node-tf2",
         "@tf2autobot/tf2-currencies": "^2.0.1",
         "@tf2autobot/tf2-schema": "github:TF2-Price-DB/pricedb-tf2-schema",
         "@tf2autobot/tf2-sku": "^2.0.4",
@@ -70,7 +70,7 @@
         "semver": "^7.8.5",
         "socket.io-client": "^4.8.1",
         "steam-totp": "^2.1.2",
-        "steam-user": "^5.3.0",
+        "steam-user": "github:TF2-Price-DB/node-steam-user",
         "steamid": "^2.1.0",
         "tough-cookie": "^6.0.2",
         "valibot": "^1.5.0",

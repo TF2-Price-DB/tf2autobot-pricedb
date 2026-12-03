@@ -1,9 +1,9 @@
 import SteamID from 'steamid';
 import Currencies from '../../lib/currencies';
 import type Bot from '../Bot';
-import type NextCritDriver from '../NextCritDriver';
-import NextCritBuyCheckoutCart from '../Carts/NextCritBuyCheckoutCart';
-import { nextCritBuyListingEntries } from '../nextCritBuyListings';
+import type EveryDayDriver from '../EveryDayDriver';
+import EveryDayBuyCheckoutCart from '../Carts/EveryDayBuyCheckoutCart';
+import { everyDayBuyListingEntries } from '../everyDayBuyListings';
 
 const mockConstruct = jest.fn();
 const mockPreSend = jest.fn();
@@ -17,7 +17,7 @@ const listing = {
     amount: 3
 };
 
-jest.mock('../nextCritBuyListings');
+jest.mock('../everyDayBuyListings');
 jest.mock('../Carts/UserCart', () => ({
     __esModule: true,
     default: class {
@@ -59,11 +59,11 @@ function setup() {
         }
     } as unknown as Bot;
     const getBuyListings = jest.fn().mockResolvedValue([listing]);
-    const cart = new NextCritBuyCheckoutCart(
+    const cart = new EveryDayBuyCheckoutCart(
         new SteamID('76561198000000001'),
         'token',
         bot,
-        { getBuyListings } as unknown as NextCritDriver,
+        { getBuyListings } as unknown as EveryDayDriver,
         2,
         1
     );
@@ -80,7 +80,7 @@ beforeEach(() => {
         if (key === 'dict') return { our: {}, their: { '205;6': 1 } };
         if (key === 'prices') return { '205;6': { buy: new Currencies({ keys: 1, metal: 0.11 }) } };
     });
-    jest.mocked(nextCritBuyListingEntries).mockReturnValue([{ sku: '205;6', listing: { ...listing } }]);
+    jest.mocked(everyDayBuyListingEntries).mockReturnValue([{ sku: '205;6', listing: { ...listing } }]);
 });
 
 test('resolves the order to a buy SKU and delegates construction and pre-send checks', async () => {
@@ -90,7 +90,7 @@ test('resolves the order to a buy SKU and delegates construction and pre-send ch
     expect(mockAddTheirItem).toHaveBeenCalledWith('205;6', 1);
     expect(mockConstruct).toHaveBeenCalledTimes(1);
     expect(mockPreSend).toHaveBeenCalledTimes(1);
-    expect(mockOffer.data).toHaveBeenCalledWith('nextCritCheckout', true);
+    expect(mockOffer.data).toHaveBeenCalledWith('everyDayCheckout', true);
 });
 
 test('rejects a removed buy order before construction', async () => {
@@ -107,7 +107,7 @@ test.each(['missing', 'ambiguous', 'price', 'quantity'])('rejects changed buy cr
     if (change === 'ambiguous') entries.push({ ...entries[0], sku: 'other' });
     if (change === 'price') entries[0].listing.price = { keys: 2, half_scrap: 2 };
     if (change === 'quantity') entries[0].listing.amount = 0;
-    jest.mocked(nextCritBuyListingEntries).mockReturnValue(entries);
+    jest.mocked(everyDayBuyListingEntries).mockReturnValue(entries);
     await expect(cart.constructOffer()).rejects.toThrow();
     expect(mockConstruct).not.toHaveBeenCalled();
 });
@@ -125,7 +125,7 @@ test.each(['quantity', 'price', 'payment', 'halt'])('rechecks %s after reputatio
     mockPreSend.mockImplementation(() => {
         if (change === 'quantity') mockOffer.itemsToReceive = [];
         if (change === 'price')
-            jest.mocked(nextCritBuyListingEntries).mockReturnValue([
+            jest.mocked(everyDayBuyListingEntries).mockReturnValue([
                 { sku: '205;6', listing: { ...listing, price: { keys: 2, half_scrap: 2 } } }
             ]);
         if (change === 'payment') jest.spyOn(bot.trades, 'isInTrade').mockReturnValue(true);

@@ -1,5 +1,5 @@
 /** Decode SSE data events without assuming that network chunks end at line boundaries. */
-export default class NextCritEvents {
+export default class EveryDayEvents {
     private buffer = '';
 
     private data: string[] = [];
@@ -14,7 +14,7 @@ export default class NextCritEvents {
 
     push(chunk: string): void {
         this.size += chunk.length;
-        if (this.size > 1024 * 1024) throw new Error('NextCrit event is too large');
+        if (this.size > 1024 * 1024) throw new Error('EveryDay event is too large');
         this.buffer += chunk;
         for (;;) {
             const match = /\r\n|\r|\n/.exec(this.buffer);

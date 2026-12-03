@@ -1,12 +1,12 @@
 import type Bot from './Bot';
 import type { Entry } from './Pricelist';
-import type { NextCritSellAsset } from './NextCritDriver';
+import type { EveryDaySellAsset } from './EveryDayDriver';
 
 type SellGroup = { entry: Entry; assetIds: string[]; pendingSales: number };
 
 /** Select every tradable asset covered by an enabled sell entry, up to its stock limit. */
-export default function nextCritSellAssets(bot: Bot, forCheckout = false): NextCritSellAsset[] {
-    const assets: NextCritSellAsset[] = [];
+export default function everyDaySellAssets(bot: Bot, forCheckout = false): EveryDaySellAsset[] {
+    const assets: EveryDaySellAsset[] = [];
     for (const [priceKey, { entry, assetIds, pendingSales }] of collectSellGroups(bot, forCheckout)) {
         const amountCanSell = bot.inventoryManager.amountCanTrade({ priceKey, tradeIntent: 'selling' });
         // Outgoing offers still appear in inventory, but consume the checkout stock budget.
@@ -18,6 +18,13 @@ export default function nextCritSellAssets(bot: Bot, forCheckout = false): NextC
         }
     }
     return assets;
+}
+
+export function isReservedEveryDaySellAsset(bot: Bot, assetId: string): boolean {
+    if (!bot.trades.isInTrade(assetId)) return false;
+    const inventory = bot.inventoryManager.getInventory;
+    const sku = inventory.findByAssetid(assetId);
+    return !!sku && inventory.getItems[sku]?.some(item => item.id === assetId) && !!findSellEntry(bot, sku, assetId);
 }
 
 function collectSellGroups(bot: Bot, forCheckout: boolean): Map<string, SellGroup> {
@@ -53,7 +60,7 @@ function findSellEntry(bot: Bot, sku: string, assetId: string): Entry | null {
     return entry;
 }
 
-function compareAssetIds(a: string, b: string): number {
+export function compareAssetIds(a: string, b: string): number {
     const first = BigInt(a);
     const second = BigInt(b);
     if (first < second) return -1;

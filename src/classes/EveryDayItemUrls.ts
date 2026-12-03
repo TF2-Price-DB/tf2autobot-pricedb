@@ -2,10 +2,10 @@ import axios from 'axios';
 import { createHatVersionZ, unparseHatVersionZ } from '../vendor/the-future/createHat';
 import log from '../lib/logger';
 
-/** Cache the public HAT-to-item-ID feed used by crit.tf advanced search. */
-export default class NextCritItemUrls {
+/** Cache the public HAT-to-item-ID feed used by everyday.tf advanced search. */
+export default class EveryDayItemUrls {
     private readonly http = axios.create({
-        baseURL: 'https://crit.tf',
+        baseURL: 'https://everyday.tf',
         headers: { 'User-Agent': 'TF2AutobotPriceDB@' + process.env.BOT_VERSION },
         timeout: 30000,
         maxRedirects: 0
@@ -20,16 +20,16 @@ export default class NextCritItemUrls {
     private loading: Promise<boolean> | undefined;
 
     getUrl(hat: string): string {
-        const key = NextCritItemUrls.key(hat);
+        const key = EveryDayItemUrls.key(hat);
         const id = this.ids.get(key);
-        if (id !== undefined) return `https://crit.tf/item/${id}`;
-        const skuKey = NextCritItemUrls.key(hat, true);
+        if (id !== undefined) return `https://everyday.tf/item/${id}`;
+        const skuKey = EveryDayItemUrls.key(hat, true);
         // An explicitly requested attachment must never be silently broadened.
         if (skuKey !== key) return '';
         const skuId = this.skuIds.get(skuKey);
-        // crit.tf's filter bits: marketability (2), killstreaker (8), sheen (16),
+        // everyday.tf's filter bits: marketability (2), killstreaker (8), sheen (16),
         // strange parts (64), strange filters (128), and spells (256).
-        return skuId === undefined ? '' : `https://crit.tf/item/${skuId}/widened/474`;
+        return skuId === undefined ? '' : `https://everyday.tf/item/${skuId}/widened/474`;
     }
 
     refresh(): Promise<boolean> {
@@ -45,7 +45,7 @@ export default class NextCritItemUrls {
             .catch(() => {
                 // Keep previously resolved URLs available during outages; retry in a minute.
                 this.nextRefresh = Date.now() + 60000;
-                log.warn('Failed to refresh crit.tf item links; keeping the cached mapping');
+                log.warn('Failed to refresh everyday.tf item links; keeping the cached mapping');
                 return false;
             })
             .finally(() => {
@@ -59,7 +59,7 @@ export default class NextCritItemUrls {
         const skuIds = new Map<string, number>();
         for (let start = 1; start <= 10000000; start += 10000) {
             const { data } = await this.http.get<unknown>(`/hyper-json/hats/${start}`, { responseType: 'text' });
-            if (typeof data !== 'string') throw new Error('Invalid crit.tf item mapping');
+            if (typeof data !== 'string') throw new Error('Invalid everyday.tf item mapping');
             const rows = data.split('\x1e').filter(row => row !== '');
             if (rows.length === 0) return { ids, skuIds };
             let previous = start - 1;
@@ -67,22 +67,22 @@ export default class NextCritItemUrls {
                 const fields = row.split('\x1c');
                 const id = Number(fields[0]);
                 if (fields.length !== 3 || !Number.isSafeInteger(id) || id <= previous || id >= start + 10000) {
-                    throw new Error('Invalid crit.tf item mapping row');
+                    throw new Error('Invalid everyday.tf item mapping row');
                 }
-                const key = NextCritItemUrls.key(fields[1]);
+                const key = EveryDayItemUrls.key(fields[1]);
                 if (!ids.has(key)) ids.set(key, id);
-                const skuKey = NextCritItemUrls.key(fields[1], true);
+                const skuKey = EveryDayItemUrls.key(fields[1], true);
                 if (!skuIds.has(skuKey)) skuIds.set(skuKey, id);
                 previous = id;
             }
         }
-        throw new Error('crit.tf item mapping exceeded the supported size');
+        throw new Error('everyday.tf item mapping exceeded the supported size');
     }
 
     private static key(hat: string, skuAttributesOnly = false): string {
-        if (!hat.startsWith('Z^')) throw new Error('Invalid NextCrit HAT');
+        if (!hat.startsWith('Z^')) throw new Error('Invalid EveryDay HAT');
         const props = unparseHatVersionZ(hat.slice(2));
-        if (!props.marketHashName) throw new Error('Invalid NextCrit HAT');
+        if (!props.marketHashName) throw new Error('Invalid EveryDay HAT');
         // Marketplace SKUs do not distinguish marketability or these attachments.
         props.marketable = false;
         if (skuAttributesOnly) {

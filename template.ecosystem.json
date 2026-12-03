@@ -24,7 +24,9 @@
                 "USERAGENT_HEADER_CUSTOM": "",
                 "USERAGENT_HEADER_SHOW_VERSION": false,
 
-                "NEXT_CRIT_ENABLE": true,
+                "EVERY_DAY_ENABLE": true,
+                "EVERY_DAY_API_KEY": "",
+                "EVERY_DAY_ALLOW_SELF_SIGNED": false,
                 "MANNCO_STORE_API_KEY": "",
                 "MPTF_API_KEY": "",
                 "DISCORD_BOT_TOKEN": "",

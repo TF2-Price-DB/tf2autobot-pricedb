@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { Message as DiscordMessage } from 'discord.js';
 
 import * as c from './sub-classes/export';
+import EveryDayCommands from './sub-classes/EveryDay';
 import { removeLinkProtocol, getItemFromParams, getItemAndAmount } from './functions/utils';
 
 import Bot from '../Bot';
@@ -58,6 +59,8 @@ export default class Commands {
 
     private crafting: c.CraftingCommands;
 
+    private everyDay: EveryDayCommands;
+
     private adminInventory: UnknownDictionary<Inventory> = {};
 
     private adminInventoryReset: NodeJS.Timeout;
@@ -73,6 +76,7 @@ export default class Commands {
         this.review = new c.ReviewCommands(bot);
         this.status = new c.StatusCommands(bot);
         this.crafting = new c.CraftingCommands(bot);
+        this.everyDay = new EveryDayCommands(bot);
     }
 
     private get cartQueue(): CartQueue {
@@ -236,6 +240,11 @@ export default class Commands {
                 this.withdrawCommand(steamID, message, prefix);
             } else if (command === 'withdrawmptf' && isAdmin) {
                 void this.withdrawMptfCommand(steamID, message);
+            } else if (command === 'edy') {
+                this.everyDay.link(steamID);
+            } else if (isAdmin && (command === 'edylist' || command === 'edyadd' || command === 'edydel')) {
+                const args = message.slice(prefix.length).trim().slice(command.length).trim();
+                await this.everyDay.auction(steamID, command, args, prefix);
             } else if (command === 'mcosell' && isAdmin) {
                 void this.manncoListCommand(steamID, message);
             } else if (command === 'mcobuy' && isAdmin) {
@@ -280,6 +289,8 @@ export default class Commands {
                 void this.pManager.partialPriceUpdateCommand(steamID, message);
             } else if (command === 'ppurecalc' && isAdmin) {
                 void this.pManager.ppuRecalcCommand(steamID);
+            } else if (command === 'ppurepair' && isAdmin) {
+                void this.pManager.ppuRepairCommand(steamID, message);
             } else if (['getslots', 'listings'].includes(command) && isAdmin) {
                 void this.pManager.getSlotsCommand(steamID);
             } else if (command === 'groups' && isAdmin) {
@@ -581,6 +592,10 @@ export default class Commands {
 
         if (match.autoprice && this.bot.isAdmin(steamID)) {
             reply += ` (price last updated ${dayjs.unix(match.time).fromNow()})`;
+        }
+
+        if (match.isPartialPriced) {
+            reply += '\n📈 Partial Price Update (PPU) is affecting this price.';
         }
 
         if (steamID.redirectAnswerTo instanceof DiscordMessage && this.bot.discordBot) {

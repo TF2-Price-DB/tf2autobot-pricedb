@@ -1,5 +1,5 @@
 import { snakeCase } from 'change-case';
-import { loadCritCredentials } from '../lib/critCredentials';
+import { loadEveryDayCredentials } from '../lib/everyDayCredentials';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'fs';
 import jsonlint from '@tf2autobot/jsonlint';
 import * as path from 'path';
@@ -2344,9 +2344,9 @@ export default interface Options extends JsonOptions {
     steamSupplyApiKey?: string;
     steamApisApiKey?: string;
     expressLoadApiKey?: string;
-    nextCritEnable?: boolean;
-    nextCritApiKey?: string;
-    nextCritAllowSelfSigned?: boolean;
+    everyDayEnable?: boolean;
+    everyDayApiKey?: string;
+    everyDayAllowSelfSigned?: boolean;
     journalTfEnable?: boolean;
     journalTfApiKey?: string;
 
@@ -2673,13 +2673,27 @@ function replaceOldProperties(options: DeprecatedJsonOptions): boolean {
 export function loadOptions(options?: Options): Options {
     const incomingOptions = options ? deepMerge({}, options) : {};
     const steamAccountName = getOption('steamAccountName', '', String, incomingOptions);
-    const critCredentials = loadCritCredentials(getFilesPath(steamAccountName));
+    const everyDayCredentials = loadEveryDayCredentials(getFilesPath(steamAccountName));
     lintAllTheThings(getFilesPath(steamAccountName)); // you shall not pass
 
     const jsonParseArray = (jsonString: string): string[] => JSON.parse(jsonString) as unknown as string[];
     const jsonParseBoolean = (jsonString: string): boolean => JSON.parse(jsonString) as unknown as boolean;
     const jsonParseNumber = (jsonString: string): number => JSON.parse(jsonString) as unknown as number;
     const jsonParseAdminData = (jsonString: string): adminData[] => JSON.parse(jsonString) as unknown as adminData[];
+
+    const everyDayOption = <T>(suffix: string, def: T, parse: (value: string) => T): T => {
+        const option = `everyDay${suffix}`;
+        const legacyOption = `nextCrit${suffix}`;
+        const envSuffix = snakeCase(suffix).toUpperCase();
+        const value = process.env[`EVERY_DAY_${envSuffix}`] ?? process.env[`NEXT_CRIT_${envSuffix}`];
+        try {
+            return (incomingOptions[option] ??
+                incomingOptions[legacyOption] ??
+                (value === undefined ? def : parse(value))) as T;
+        } catch {
+            return def;
+        }
+    };
 
     const envOptions = {
         steamAccountName: steamAccountName,
@@ -2699,11 +2713,9 @@ export function loadOptions(options?: Options): Options {
         steamSupplyApiKey: getOption('steamsupplyApiKey', '', String, incomingOptions),
         steamApisApiKey: getOption('steamapisApiKey', '', String, incomingOptions),
         expressLoadApiKey: getOption('expressloadApiKey', '', String, incomingOptions),
-        nextCritEnable:
-            (incomingOptions.nextCritEnable as boolean | undefined) ??
-            getOption('nextCritEnable', true, jsonParseBoolean),
-        nextCritApiKey: critCredentials?.apiKey || getOption('nextCritApiKey', '', String, incomingOptions),
-        nextCritAllowSelfSigned: getOption('nextCritAllowSelfSigned', false, jsonParseBoolean, incomingOptions),
+        everyDayEnable: everyDayOption('Enable', true, jsonParseBoolean),
+        everyDayApiKey: everyDayCredentials?.apiKey || everyDayOption('ApiKey', '', String),
+        everyDayAllowSelfSigned: everyDayOption('AllowSelfSigned', false, jsonParseBoolean),
         journalTfEnable: getOption('journalTfEnable', false, jsonParseBoolean, incomingOptions),
         journalTfApiKey: getOption('journalTfApiKey', '', String, incomingOptions),
 

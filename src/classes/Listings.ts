@@ -5,12 +5,12 @@ import dayjs from 'dayjs';
 import Currencies from '@tf2autobot/tf2-currencies';
 import * as timersPromises from 'timers/promises';
 import Bot from './Bot';
-import NextCritDriver, { NextCritInventoryPendingError } from './NextCritDriver';
-import NextCritCheckout from './NextCritCheckout';
-import NextCritItemUrls from './NextCritItemUrls';
+import EveryDayDriver, { EveryDayAuctionListing, EveryDayInventoryPendingError, EveryDayPrice } from './EveryDayDriver';
+import EveryDayCheckout from './EveryDayCheckout';
+import EveryDayItemUrls from './EveryDayItemUrls';
 import skuToHat from '../lib/skuToHat';
-import nextCritSellAssets from './nextCritSellAssets';
-import nextCritBuyListings from './nextCritBuyListings';
+import everyDaySellAssets, { isReservedEveryDaySellAsset } from './everyDaySellAssets';
+import everyDayBuyListings from './everyDayBuyListings';
 import Pricelist, { Entry, PricesObject } from './Pricelist';
 import log from '../lib/logger';
 import { exponentialBackoff } from '../lib/helpers';
@@ -19,6 +19,7 @@ import { DictItem } from './Inventory';
 import { PaintedNames } from './Options';
 import ListingManager from '@tf2autobot/bptf-listings';
 import getAttachmentName from '../lib/tools/getAttachmentName';
+import truncateDetails from '../lib/tools/truncateDetails';
 import filterAxiosError from '@tf2autobot/filter-axios-error';
 
 /**
@@ -35,13 +36,23 @@ interface RemoveAllListingsParams {
 }
 
 export default class Listings {
-    private readonly critItemUrls = new NextCritItemUrls();
+    private readonly everyDayItemUrls = new EveryDayItemUrls();
 
-    private nextCrit: NextCritDriver | undefined;
+    private everyDay: EveryDayDriver | undefined;
 
-    private nextCritCheckout: NextCritCheckout | undefined;
+    private everyDayCheckout: EveryDayCheckout | undefined;
 
-    private nextCritSyncTimer: NodeJS.Timeout | undefined;
+    private everyDayAuctionTimer: NodeJS.Timeout | undefined;
+
+    private trackEveryDayAuctions = false;
+
+    private everyDayAuctionAssets: ReadonlySet<string> = new Set();
+
+    private everyDaySyncTimer: NodeJS.Timeout | undefined;
+
+    private everyDaySync: Promise<void> | undefined;
+
+    private everyDaySyncPending = false;
 
     private checkingAllListings = false;
 
@@ -67,14 +78,14 @@ export default class Listings {
 
     private templates: { buy: string; sell: string };
 
-    configureNextCrit(): void {
-        if (!this.bot.options.nextCritEnable || this.nextCrit) return;
-        this.nextCrit = new NextCritDriver(
-            this.bot.options.nextCritApiKey,
+    configureEveryDay(): void {
+        if (!this.bot.options.everyDayEnable || this.everyDay) return;
+        this.everyDay = new EveryDayDriver(
+            this.bot.options.everyDayApiKey,
             undefined,
-            this.bot.options.nextCritAllowSelfSigned
+            this.bot.options.everyDayAllowSelfSigned
         );
-        this.nextCritCheckout = new NextCritCheckout(this.bot, this.nextCrit);
+        this.everyDayCheckout = new EveryDayCheckout(this.bot, this.everyDay);
     }
 
     constructor(private readonly bot: Bot) {
@@ -87,22 +98,103 @@ export default class Listings {
         };
     }
 
-    startNextCritCheckout(): void {
-        this.nextCritCheckout?.start();
+    startEveryDayCheckout(): void {
+        this.everyDayCheckout?.start();
+        this.trackEveryDayAuctions = true;
+        if (this.everyDay && !this.everyDayAuctionTimer) this.scheduleEveryDayAuctionSync(Date.now());
     }
 
-    async syncNextCritTradeOfferToken(): Promise<void> {
-        if (!this.nextCrit || !this.bot.tradeOfferUrl) return;
+    async syncEveryDayTradeOfferToken(): Promise<void> {
+        if (!this.everyDay || !this.bot.tradeOfferUrl) return;
         try {
             const token = new URL(this.bot.tradeOfferUrl).searchParams.get('token');
-            await this.nextCrit.setTradeOfferToken(token ?? '');
+            await this.everyDay.setTradeOfferToken(token ?? '');
         } catch {
-            log.warn('Failed to sync the trade offer token to Crit TF; continuing without updating it.');
+            log.warn('Failed to sync the trade offer token to everyday.tf; continuing without updating it.');
         }
     }
 
-    stopNextCritCheckout(): void {
-        this.nextCritCheckout?.stop();
+    stopEveryDayCheckout(): void {
+        this.everyDayCheckout?.stop();
+        this.trackEveryDayAuctions = false;
+        clearTimeout(this.everyDayAuctionTimer);
+        this.everyDayAuctionTimer = undefined;
+    }
+
+    private scheduleEveryDayAuctionSync(at: number): void {
+        clearTimeout(this.everyDayAuctionTimer);
+        if (!this.trackEveryDayAuctions || !this.bot.isReady || !this.isCreateListing || this.bot.botManager.isStopping)
+            return;
+        this.everyDayAuctionTimer = setTimeout(() => {
+            this.everyDayAuctionTimer = undefined;
+            void this.syncEveryDaySellListings();
+        }, Math.max(0, Math.min(30000, at - Date.now())));
+        this.everyDayAuctionTimer.unref();
+    }
+
+    getEveryDayAuctionListings(): Promise<EveryDayAuctionListing[]> {
+        if (!this.everyDay) throw new Error('EveryDay auctions are unavailable');
+        return this.everyDay.getAuctionListings();
+    }
+
+    async createEveryDayAuction(
+        assetId: string,
+        endAt: Date,
+        endPrice: EveryDayPrice,
+        startPrice?: EveryDayPrice
+    ): Promise<void> {
+        if (!this.everyDay || !this.isCreateListing || !this.bot.isReady || this.bot.botManager.isStopping) {
+            throw new Error('EveryDay auctions are unavailable');
+        }
+        if (!everyDaySellAssets(this.bot, true).some(asset => asset.assetId === assetId)) {
+            throw new Error('This asset is not available to sell');
+        }
+        const keyRate = EveryDayDriver.toPrice(this.bot.pricelist.getKeyPrice).half_scrap;
+        try {
+            await this.everyDay.createAuction(assetId, endAt, endPrice, keyRate, startPrice);
+            this.reconcileEveryDayAuctionAssets(new Set([...this.everyDayAuctionAssets, assetId]));
+        } finally {
+            this.scheduleEveryDayAuctionSync(Date.now());
+        }
+    }
+
+    async cancelEveryDayAuction(assetId: string): Promise<boolean> {
+        if (!this.everyDay) throw new Error('EveryDay auctions are unavailable');
+        const cancelled = await this.everyDay.cancelAuction(assetId);
+        if (cancelled) {
+            this.reconcileEveryDayAuctionAssets(new Set([...this.everyDayAuctionAssets].filter(id => id !== assetId)));
+            this.scheduleEveryDayAuctionSync(Date.now());
+        }
+        return cancelled;
+    }
+
+    private reconcileEveryDayAuctionAssets(assetIds: ReadonlySet<string>): void {
+        const previous = this.everyDayAuctionAssets;
+        this.everyDayAuctionAssets = assetIds;
+        const manager = this.bot.listingManager;
+        if (!manager?.ready || !this.isCreateListing || this.bot.botManager?.isStopping) return;
+
+        if (assetIds.size) {
+            for (const listing of manager.listings) {
+                if (this.isAuctionedBackpackSellListing(listing) && !manager.actions.remove.includes(listing.id)) {
+                    this.expectedListingPrices.delete(listing.id);
+                    listing.remove();
+                }
+            }
+        }
+
+        for (const assetId of previous) {
+            if (assetIds.has(assetId)) continue;
+            const sku = this.bot.inventoryManager.getInventory.findByAssetid(assetId);
+            if (sku) {
+                const individuallyPriced = this.bot.pricelist.hasPrice({ priceKey: assetId, onlyEnabled: false });
+                this.checkByPriceKey({ priceKey: individuallyPriced ? assetId : sku });
+            }
+        }
+    }
+
+    private isAuctionedBackpackSellListing(listing: ListingManager.Listing): boolean {
+        return listing.intent === 1 && this.everyDayAuctionAssets.has(listing.id.replace(/^440_/, ''));
     }
 
     checkByPriceKey({
@@ -131,7 +223,7 @@ export default class Listings {
         if (!this.isCreateListing) {
             return;
         }
-        this.scheduleNextCritSync();
+        this.scheduleEveryDaySync();
 
         if (showLogs) {
             log.debug(`Checking ${priceKey}...`);
@@ -202,6 +294,8 @@ export default class Listings {
             }
         }
         listings.forEach(listing => {
+            if (this.isAuctionedBackpackSellListing(listing)) return;
+
             // Skip the listing if it belongs to an asset AND we are checking a SKU
             if (
                 !isAssetId &&
@@ -382,7 +476,7 @@ export default class Listings {
                 this.bot.listingManager.createListing(listing);
             }
 
-            const assetid = assetids[assetids.length - 1];
+            const assetid = assetids.filter(id => !this.everyDayAuctionAssets.has(id)).pop();
 
             if (showLogs) {
                 log.debug(
@@ -419,7 +513,7 @@ export default class Listings {
                         1,
                         amountCanSell,
                         matchNew,
-                        inventory.getItems[sku]?.filter(item => item.id === assetids[assetids.length - 1])[0]
+                        inventory.getItems[sku]?.find(item => item.id === assetid)
                     ),
                     currencies: matchNew.sell
                 });
@@ -508,9 +602,9 @@ export default class Listings {
                     log.debug('Done checking all');
                     // Done checking all listings
                     this.checkingAllListings = false;
-                    clearTimeout(this.nextCritSyncTimer);
-                    this.nextCritSyncTimer = undefined;
-                    void this.syncNextCritListings().then(() => next());
+                    clearTimeout(this.everyDaySyncTimer);
+                    this.everyDaySyncTimer = undefined;
+                    void this.syncEveryDayListings().then(() => next());
                 });
             };
 
@@ -564,14 +658,18 @@ export default class Listings {
     }
 
     removeAll(): Promise<void> {
-        clearTimeout(this.nextCritSyncTimer);
-        this.nextCritSyncTimer = undefined;
+        this.trackEveryDayAuctions = false;
+        clearTimeout(this.everyDayAuctionTimer);
+        this.everyDayAuctionTimer = undefined;
+        clearTimeout(this.everyDaySyncTimer);
+        this.everyDaySyncTimer = undefined;
+        this.everyDaySyncPending = false;
         // Callers use Bluebird's asCallback, which native async-function promises do not expose.
         return Bluebird.all([
             this.removeAllBackpackListings(),
-            this.nextCrit?.deleteAllListings().catch(() => {
-                // Crit TF is optional; an outage must not prevent startup or backpack.tf listing refreshes.
-                log.warn('Failed to delete Crit TF listings; continuing without removing them.');
+            this.everyDay?.deleteAllListings().catch(() => {
+                // everyday.tf is optional; an outage must not prevent startup or backpack.tf listing refreshes.
+                log.warn('Failed to delete everyday.tf listings; continuing without removing them.');
             })
         ]).then<void>(() => undefined);
     }
@@ -722,9 +820,7 @@ export default class Listings {
     }
 
     redoListings(): Promise<void> {
-        return this.removeAll().then(() => {
-            return this.checkAll();
-        });
+        return Bluebird.resolve(this.removeAllBackpackListings()).then(() => this.checkAll());
     }
 
     waitForListings(): Promise<void> {
@@ -834,37 +930,62 @@ export default class Listings {
         }
     }
 
-    scheduleNextCritSync(delayMs = 250): void {
-        if (!this.nextCrit || this.nextCritSyncTimer || this.checkingAllListings) return;
-        this.nextCritSyncTimer = setTimeout(() => {
-            this.nextCritSyncTimer = undefined;
-            void this.syncNextCritListings();
+    scheduleEveryDaySync(delayMs = 250): void {
+        if (!this.everyDay || this.everyDaySyncTimer || this.checkingAllListings) return;
+        this.everyDaySyncTimer = setTimeout(() => {
+            this.everyDaySyncTimer = undefined;
+            void this.syncEveryDayListings();
         }, delayMs);
     }
 
-    private async syncNextCritListings(): Promise<void> {
-        if (!this.nextCrit || !this.isCreateListing) return;
+    private async syncEveryDaySellListings(): Promise<void> {
+        if (!this.everyDay || !this.isCreateListing || this.bot.botManager?.isStopping) return;
+        let nextUpdate = Infinity;
+        try {
+            nextUpdate =
+                (await this.everyDay.syncSellListings(
+                    () => everyDaySellAssets(this.bot),
+                    this.bot.client.steamID.getSteamID64(),
+                    assetIds => this.reconcileEveryDayAuctionAssets(assetIds),
+                    assetId => isReservedEveryDaySellAsset(this.bot, assetId)
+                )) ?? Infinity;
+        } catch (err) {
+            if (err instanceof EveryDayInventoryPendingError) {
+                log.debug(`EveryDay sell inventory pending; retrying in ${Math.ceil(err.retryAfterMs / 1000)}s.`);
+                nextUpdate = Date.now() + err.retryAfterMs;
+            } else {
+                log.error('Failed to sync EveryDay sell listings:', err);
+            }
+        }
+        this.scheduleEveryDayAuctionSync(nextUpdate);
+    }
+
+    private async syncEveryDayListings(): Promise<void> {
+        if (!this.everyDay || !this.isCreateListing) return;
+        // Slow requests must not retain a full pricelist snapshot for every price update.
+        // Rebuild from current state once the active sync has finished instead.
+        if (this.everyDaySync !== undefined) {
+            this.everyDaySyncPending = true;
+            return this.everyDaySync;
+        }
         // Queue both intents before yielding, so removeAll always runs after both publishes.
-        const sync = async (intent: 'sell' | 'buy'): Promise<void> => {
+        const syncBuy = async (): Promise<void> => {
             try {
-                if (intent === 'sell') {
-                    await this.nextCrit.syncSellListings(
-                        nextCritSellAssets(this.bot),
-                        this.bot.client.steamID.getSteamID64()
-                    );
-                } else {
-                    await this.nextCrit.syncBuyListings(nextCritBuyListings(this.bot));
-                }
+                await this.everyDay.syncBuyListings(everyDayBuyListings(this.bot));
             } catch (err) {
-                if (err instanceof NextCritInventoryPendingError) {
-                    log.debug(`NextCrit sell inventory pending; retrying in ${Math.ceil(err.retryAfterMs / 1000)}s.`);
-                    this.scheduleNextCritSync(err.retryAfterMs);
-                    return;
-                }
-                log.error(`Failed to sync NextCrit ${intent} listings:`, err);
+                log.error('Failed to sync EveryDay buy listings:', err);
             }
         };
-        await Promise.all([sync('sell'), sync('buy')]);
+        this.everyDaySync = Promise.all([this.syncEveryDaySellListings(), syncBuy()]).then<void>(() => undefined);
+        try {
+            await this.everyDaySync;
+        } finally {
+            this.everyDaySync = undefined;
+            if (this.everyDaySyncPending) {
+                this.everyDaySyncPending = false;
+                this.scheduleEveryDaySync();
+            }
+        }
     }
 
     private getDetails(intent: 0 | 1, amountCanTrade: number, entry: Entry, item?: DictItem): string {
@@ -994,16 +1115,16 @@ export default class Listings {
             const ecpString = this.bot.ecp.toEcpStr(entry.id ?? entry.name, key);
 
             const pricedbItemUrl = `https://pricedb.io/item/${encodeURIComponent(entry.sku)}`;
-            let critListingUrl = '';
-            if (details.includes('%crit_listing%')) {
-                void this.critItemUrls
+            let everyDayListingUrl = '';
+            if (details.includes('%everyday_listing%') || details.includes('%crit_listing%')) {
+                void this.everyDayItemUrls
                     .refresh()
                     .then(updated => {
                         if (updated) this.checkByPriceKey({ priceKey: entry.id ?? entry.sku });
                     })
-                    .catch(() => log.warn('Failed to update crit.tf item links in listing descriptions'));
+                    .catch(() => log.warn('Failed to update everyday.tf item links in listing descriptions'));
                 try {
-                    critListingUrl = this.critItemUrls.getUrl(skuToHat(entry.sku, this.bot.schema));
+                    everyDayListingUrl = this.everyDayItemUrls.getUrl(skuToHat(entry.sku, this.bot.schema));
                 } catch {
                     // Some marketplace SKUs have no HAT equivalent; leave their link empty.
                 }
@@ -1017,7 +1138,7 @@ export default class Listings {
                 .replace(/%current_stock%/g, isShowBoldOnCurrentStock ? boldDetails(currentStock, style) : currentStock)
                 .replace(/%amount_trade%/g, isShowBoldOnAmount ? boldDetails(amountTrade, style) : amountTrade)
                 .replace(/%pricedb_item%/g, pricedbItemUrl)
-                .replace(/%crit_listing%/g, critListingUrl);
+                .replace(/%(?:everyday|crit)_listing%/g, everyDayListingUrl);
         };
 
         const isCustomBuyNote = entry.note?.buy && intent === 0;
@@ -1089,8 +1210,9 @@ export default class Listings {
                 }
             }
 
-            // else if still more than 200 characters, we cut to at least 200 characters.
-            return details.substring(0, 200);
+            // else if still more than 200 characters, cut to at most 200 UTF-16 units
+            // without splitting a surrogate pair (backpack.tf ignores the whole batch otherwise).
+            return truncateDetails(details, 200);
         }
 
         return string;

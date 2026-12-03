@@ -153,8 +153,8 @@ export default function sendOfferReview(
                                     : '') +
                                 (isShowPureStock ? `\n${cTPureStock} ${pureStock.join(', ').toString()}` : '') +
                                 `\n[View my backpack](https://backpack.tf/profiles/${botInfo.steamID.getSteamID64()})` +
-                                (bot.options.nextCritEnable
-                                    ? ` | [crit.tf](https://crit.tf/inventory/${botInfo.steamID.getSteamID64()})`
+                                (bot.options.everyDayEnable
+                                    ? ` | [everyday.tf](https://everyday.tf/inventory/${botInfo.steamID.getSteamID64()})`
                                     : '')
                         }
                     ],

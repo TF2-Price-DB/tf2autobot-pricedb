@@ -214,10 +214,15 @@ export default class UserCart extends Cart {
                 continue;
             }
 
-            value += match[which === 'our' ? 'sell' : 'buy'].toValue(keyPrice.metal) * amount;
+            const price = which === 'our' ? this.getSellPrice(priceKey, match.sell) : match.buy;
+            value += price.toValue(keyPrice.metal) * amount;
         }
 
         return Currencies.toCurrencies(value, undefined);
+    }
+
+    protected getSellPrice(_priceKey: string, price: Currencies): Currencies {
+        return price;
     }
 
     private getRequired(
@@ -661,7 +666,10 @@ export default class UserCart extends Cart {
         // We now know who the buyer is, now get their inventory
         const buyerInventory = isBuyer ? ourInventory : theirInventory;
 
-        if (this.bot.inventoryManager.amountCanAfford(this.canUseKeys, currencies, buyerInventory, [], keyPrice) < 1) {
+        if (
+            currencies.toValue(keyPrice.metal) > 0 &&
+            this.bot.inventoryManager.amountCanAfford(this.canUseKeys, currencies, buyerInventory, [], keyPrice) < 1
+        ) {
             // Buyer can't afford the items
             theirInventory.clearFetch();
 
@@ -1130,10 +1138,8 @@ export default class UserCart extends Cart {
                 continue;
             }
 
-            itemPrices[priceKey] = {
-                buy: this.bot.pricelist.getPriceBySkuOrAsset({ priceKey, onlyEnabled: true }).buy,
-                sell: this.bot.pricelist.getPriceBySkuOrAsset({ priceKey, onlyEnabled: true }).sell
-            };
+            const entry = this.bot.pricelist.getPriceBySkuOrAsset({ priceKey, onlyEnabled: true });
+            itemPrices[priceKey] = { buy: entry.buy, sell: this.getSellPrice(priceKey, entry.sell) };
         }
 
         for (const sku in this.their) {

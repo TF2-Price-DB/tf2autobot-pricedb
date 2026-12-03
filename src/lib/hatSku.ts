@@ -90,12 +90,16 @@ const parameterCommands = new Set([
     'withdrawmptf',
     'mcosell',
     'mcobuy',
+    'edylist',
+    'edyadd',
+    'edydel',
     'donatebptf',
     'expand',
     'delete',
     'use',
     'ppu',
     'ppurecalc',
+    'ppurepair',
     'autoadd'
 ]);
 const itemCommands = new Set(['price', 'pc', 'buy', 'b', 'sell', 's', 'buycart', 'sellcart', 'stock', 'itemstats']);

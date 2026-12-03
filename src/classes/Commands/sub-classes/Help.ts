@@ -10,6 +10,13 @@ export default class HelpCommands {
     async helpCommand(steamID: SteamID, prefix: string): Promise<void> {
         const isAdmin = this.bot.isAdmin(steamID);
         const isCustomPricer = this.bot.pricelist.isUseCustomPricer;
+        const everyDayHelp = this.everyDayHelp(prefix, isAdmin);
+        const ppuHelp = isAdmin
+            ? '\n\n✨=== Partial Price Update (PPU) ===✨' +
+              `\n- ${prefix}ppu [limit=<number>] - List currently partially priced items. Use limit=-1 to show all.` +
+              `\n- ${prefix}ppurecalc - Recalculate PPU protection from purchase history and raise sell prices below the protected minimum. Requires PPU to be enabled.` +
+              `\n- ${prefix}ppurepair [sku=<sku>] - Rebuild PPU history from remaining FIFO costs after restoring a pricelist, then reprice. Skips stock mismatches; preserves purchase dates and PPU expiry.`
+            : '';
 
         if (steamID instanceof SteamID && steamID.redirectAnswerTo && steamID.type === 0) {
             return this.bot.sendMessage(
@@ -20,7 +27,7 @@ export default class HelpCommands {
                     [
                         `${prefix}help - Get a list of commands.`,
                         `how2trade - Guide on how to trade with the bot.`,
-                        `links - Links to the bot's Steam, Backpack.tf, Rep.tf, and Mannco.store when enabled.`,
+                        `links - Links to the bot's Steam, Backpack.tf, everyday.tf, Rep.tf, and Mannco.store when enabled.`,
                         `price [amount] <name> - Get the price and stock of an item.`,
                         `sku <Full Item Name|Item's sku> - Get the sku of an item.`,
                         `owner - Get the owner's Steam profile and Backpack.tf links.`,
@@ -32,7 +39,9 @@ export default class HelpCommands {
                         `mcoresend tradeid=<Mannco trade id> - Ask Mannco.store to resend an eligible trade (admin only).`,
                         `discord - Get a link to join TF2Autobot and/or the owner's discord server.`,
                         `more - Show more available commands list.`
-                    ].join(`\n- ${prefix}`)
+                    ].join(`\n- ${prefix}`) +
+                    everyDayHelp +
+                    ppuHelp
             );
         }
 
@@ -69,7 +78,7 @@ export default class HelpCommands {
                           `discord - Get a link to join TF2Autobot and/or the owner's discord server\n\n✨=== Other Commands ===✨`,
                           `more - Show the advanced commands list`
                       ].join(`\n- ${prefix}`)
-            }`
+            }${everyDayHelp}`
         );
 
         if (isAdmin) {
@@ -91,10 +100,10 @@ export default class HelpCommands {
                         `get (sku|name|defindex|item|id)=<a> - Get raw information about a pricelist entry`,
                         `getAll [limit=<number>] - Get a list of all items exist in your pricelist. Set limit=-1 to show all`,
                         `find <Listing-parameters>=<value>[&limit=<value>] - Get the list of filtered items detail based on the parameters 🔍`,
-                        `ppu [limit=<number>] - Get a list of items that is currently has Partial Price Update enabled`,
                         `getSlots or ${prefix}listings - Get current used listings slot per cap count.`,
                         `groups - Get a list of groups in your pricelist 📜`
-                    ].join(`\n- ${prefix}`)
+                    ].join(`\n- ${prefix}`) +
+                    ppuHelp
             );
 
             await timersPromises.setTimeout(2000);
@@ -234,6 +243,22 @@ export default class HelpCommands {
                     ].join(`\n- ${prefix}`)
             );
         }
+    }
+
+    private everyDayHelp(prefix: string, isAdmin: boolean): string {
+        const commands = ['edy - Open the bot’s everyday.tf inventory view'];
+        if (isAdmin) {
+            commands.push(
+                'edylist [(assetid|sku|name)=<item>][&page=<number>] - Show active auctions.',
+                'edyadd (assetid|sku|name)=<item>&hours=<duration>&end.keys=<keys>[&end.metal=<ref>][&start.keys=<keys>&start.metal=<ref>] - Start an auction.',
+                'edydel (assetid|sku|name)=<item> - Cancel an auction.'
+            );
+        }
+        return (
+            '\n\n✨=== everyday.tf ===✨' +
+            commands.map(command => `\n- ${prefix}${command}`).join('') +
+            (isAdmin ? '\nSKU and name select the oldest eligible asset. Use assetid= to choose another copy.' : '')
+        );
     }
 
     moreCommand(steamID: SteamID, prefix: string): void {

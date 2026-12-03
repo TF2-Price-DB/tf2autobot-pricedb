@@ -73,7 +73,6 @@ export class Entry implements EntryData {
 
     sellUsd?: number;
 
-
     promoted: 0 | 1;
 
     group: string | null;
@@ -302,6 +301,12 @@ export interface AssetidInPricelist {
 
 export default class Pricelist extends EventEmitter {
     private prices: PricesObject = {};
+
+    private loaded = false;
+
+    get isLoaded(): boolean {
+        return this.loaded;
+    }
 
     private marketPrices: Record<string, BuyAndSell> = {};
 
@@ -602,9 +607,7 @@ export default class Pricelist extends EventEmitter {
             }
 
             this.rememberMarketPrices(entry.sku, newPrices);
-            entry.buy = newPrices.buy;
-            entry.sell = newPrices.sell;
-            entry.time = price.time;
+            this.applyAutopriceUpdate(entry, newPrices, price.time);
         } else if (isBulk) {
             if (entry.autoprice) {
                 const item = this.transformedPricelistForBulk[entry.sku];
@@ -660,9 +663,7 @@ export default class Pricelist extends EventEmitter {
                 }
 
                 this.rememberMarketPrices(entry.sku, newPrices);
-                entry.buy = newPrices.buy;
-                entry.sell = newPrices.sell;
-                entry.time = item.time;
+                this.applyAutopriceUpdate(entry, newPrices, item.time);
             }
         }
 
@@ -695,8 +696,76 @@ export default class Pricelist extends EventEmitter {
         }
     }
 
+    /** Apply command-triggered market prices without bypassing an eligible PPU floor. */
+    private applyAutopriceUpdate(entry: Entry, market: BuyAndSell, time: number): void {
+        // Capture the cost before replacing buy with the market quote, including the legacy fallback.
+        const cost = entry.getFIFOPurchasePrice() ?? entry.buy;
+        const purchaseTime =
+            entry.getOldestPurchaseTime() ??
+            entry.partialPriceTime ??
+            entry.time ??
+            this.prices[entry.id ?? entry.sku]?.time;
+        const ppu = this.options.pricelist.partialPriceUpdate;
+        const now = Math.floor(Date.now() / 1000);
+        const wasPartialPriced = entry.isPartialPriced;
+
+        entry.buy = market.buy;
+        entry.sell = market.sell;
+        entry.time = time;
+
+        if (ppu.enable && cost && purchaseTime !== null && purchaseTime !== undefined) {
+            const stock = this.bot.inventoryManager.getInventory.getAmount({
+                priceKey: entry.id ?? entry.sku,
+                includeNonNormalized: false,
+                tradableOnly: true
+            });
+            if (stock > 0) entry.lastInStockTime = now;
+            const recentlyInStock =
+                entry.lastInStockTime !== null && now - entry.lastInStockTime < (ppu.stockGracePeriodSeconds || 3600);
+            const withinStockLimit = ppu.removeMaxRestriction
+                ? ppu.maxProtectedUnits === -1 || stock <= (ppu.maxProtectedUnits || 1)
+                : entry.max === 1;
+
+            if (
+                (stock > 0 || recentlyInStock) &&
+                withinStockLimit &&
+                now - purchaseTime < ppu.thresholdInSeconds &&
+                !['5021;6'].concat(ppu.excludeSKU).includes(entry.sku)
+            ) {
+                const keyPrice = this.getKeyPrice.metal;
+                const costValue = cost.toValue(keyPrice);
+                const marketBuy = market.buy.toValue(keyPrice);
+                const marketSell = market.sell.toValue(keyPrice);
+                const floor = costValue + (ppu.minProfitScrap || 1);
+                entry.buy = Currencies.toCurrencies(Math.min(marketBuy, costValue), keyPrice);
+                entry.sell = Currencies.toCurrencies(Math.max(marketSell, floor), keyPrice);
+                if (wasPartialPriced || marketBuy !== costValue || marketSell < floor) {
+                    entry.isPartialPriced = true;
+                    if (!wasPartialPriced) entry.partialPriceTime = now;
+                    return;
+                }
+            }
+        }
+
+        entry.isPartialPriced = false;
+        entry.partialPriceTime = null;
+    }
+
     private rememberMarketPrices(sku: string, prices: BuyAndSell): void {
         this.marketPrices[sku] = { buy: new Currencies(prices.buy), sell: new Currencies(prices.sell) };
+    }
+
+    /** Restore verified remaining FIFO lots and reapply the normal PPU rules to a fresh market quote. */
+    repairPurchaseHistory(priceKey: string, history: PurchaseRecord[], quote: GetItemPriceResponse): void {
+        const entry = this.getPrice({ priceKey, onlyEnabled: false });
+        const market = { buy: new Currencies(quote.buy), sell: new Currencies(quote.sell) };
+        entry.purchaseHistory = history;
+        entry.isPartialPriced = false;
+        entry.partialPriceTime = null;
+        entry.lastInStockTime = Math.floor(Date.now() / 1000);
+        this.rememberMarketPrices(entry.sku, market);
+        this.applyAutopriceUpdate(entry, market, quote.time);
+        this.priceChanged(priceKey, entry);
     }
 
     repriceAfterFifoSale(priceKey: string, currentStock: number): void {
@@ -1033,6 +1102,8 @@ export default class Pricelist extends EventEmitter {
             throw new Error(errors.join(', '));
         }
 
+        this.loaded = true;
+
         this.cacheAssetidInPricelist();
         this.checkCacheAssetidInPricelist();
         this.initCheckCache();
@@ -1222,191 +1293,220 @@ export default class Pricelist extends EventEmitter {
             });
     }
 
-    private updateOldPrices(old: PricesObject): Promise<void> {
-        log.debug('Getting pricelist...');
+    private async *getOldPriceBatches(old: PricesObject): AsyncGenerator<{ priceKeys: string[]; prices: Item[] }> {
+        const priceKeys = Object.keys(old).filter(key => old[key].autoprice === true);
+        if (priceKeys.length === 0) return;
 
-        return this.priceSource.getPricelist().then(pricelist => {
-            log.debug('Got pricelist');
+        if (!this.priceSource.getBulkPrices) {
+            // Preserve compatibility with custom pricers that only expose a full catalogue.
+            const pricelist = await this.priceSource.getPricelist();
+            yield { priceKeys, prices: pricelist.items ?? [] };
+            return;
+        }
 
-            const transformedPrices = Pricelist.transformPricesFromPricer(pricelist.items);
+        const batchSize = 100;
+        for (let start = 0; start < priceKeys.length; start += batchSize) {
+            const batch = priceKeys.slice(start, start + batchSize);
+            const skus = [...new Set(batch.map(key => old[key].sku))];
+            let prices: Item[];
+            try {
+                prices = await this.priceSource.getBulkPrices(skus);
+            } catch (err) {
+                log.warn(
+                    `Failed to refresh stale prices for batch ${start / batchSize + 1} (${skus.length} SKUs):`,
+                    err
+                );
+                continue;
+            }
+            yield { priceKeys: batch, prices };
+        }
+    }
 
-            let pricesChanged = false;
+    private async updateOldPrices(old: PricesObject): Promise<void> {
+        log.debug('Getting prices for stale pricelist entries...');
+        let pricesChanged = false;
 
-            const inventory = this.bot.inventoryManager.getInventory;
+        const inventory = this.bot.inventoryManager.getInventory;
 
-            // Go through our pricelist
-            const ppu = this.options.pricelist.partialPriceUpdate;
-            const excludedSKU = ['5021;6'].concat(ppu.excludeSKU);
-            const keyPrice = this.getKeyPrice.metal;
+        // Go through our pricelist
+        const ppu = this.options.pricelist.partialPriceUpdate;
+        const excludedSKU = ['5021;6'].concat(ppu.excludeSKU);
+        const keyPrice = this.getKeyPrice.metal;
 
-            for (const sku in old) {
-                if (!Object.prototype.hasOwnProperty.call(old, sku)) {
-                    continue;
-                }
+        try {
+            for await (const { priceKeys, prices } of this.getOldPriceBatches(old)) {
+                const transformedPrices = Pricelist.transformPricesFromPricer(prices);
+                for (const sku of priceKeys) {
+                    const currPrice = old[sku];
+                    if (currPrice.autoprice !== true) {
+                        continue;
+                    }
 
-                const currPrice = old[sku];
-                if (currPrice.autoprice !== true) {
-                    continue;
-                }
+                    const newestPrice = transformedPrices[currPrice.sku];
 
-                const newestPrice = transformedPrices[sku];
+                    if (!newestPrice) {
+                        //item not found in new pricelist
+                        log.warn(`Item with sku ${sku} not found in new pricelist.`);
+                        this.failedUpdateOldPrices.push(sku);
+                        continue;
+                    }
 
-                if (!newestPrice) {
-                    //item not found in new pricelist
-                    log.warn(`Item with sku ${sku} not found in new pricelist.`);
-                    this.failedUpdateOldPrices.push(sku);
-                    continue;
-                }
+                    //filter out older or same prices
+                    if (currPrice.time >= newestPrice.time) {
+                        continue;
+                    }
 
-                //filter out older or same prices
-                if (currPrice.time >= newestPrice.time) {
-                    continue;
-                }
+                    //rceived a newer price, update our price
+                    let oldPrices: BuyAndSell;
+                    let newPrices: BuyAndSell;
 
-                //rceived a newer price, update our price
-                let oldPrices: BuyAndSell;
-                let newPrices: BuyAndSell;
+                    try {
+                        oldPrices = {
+                            buy: new Currencies(currPrice.buy),
+                            sell: new Currencies(currPrice.sell)
+                        };
 
-                try {
-                    oldPrices = {
-                        buy: new Currencies(currPrice.buy),
-                        sell: new Currencies(currPrice.sell)
-                    };
+                        newPrices = {
+                            buy: new Currencies(newestPrice.buy),
+                            sell: new Currencies(newestPrice.sell)
+                        };
+                    } catch (err) {
+                        //corrupted price data
+                        log.error(`Corrupted price data for ${sku}: `, err);
+                        this.failedUpdateOldPrices.push(sku);
+                        continue;
+                    }
 
-                    newPrices = {
-                        buy: new Currencies(newestPrice.buy),
-                        sell: new Currencies(newestPrice.sell)
-                    };
-                } catch (err) {
-                    //corrupted price data
-                    log.error(`Corrupted price data for ${sku}: `, err);
-                    this.failedUpdateOldPrices.push(sku);
-                    continue;
-                }
+                    this.rememberMarketPrices(sku, newPrices);
+                    const newBuyValue = newPrices.buy.toValue(keyPrice);
+                    const newSellValue = newPrices.sell.toValue(keyPrice);
 
-                this.rememberMarketPrices(sku, newPrices);
-                const newBuyValue = newPrices.buy.toValue(keyPrice);
-                const newSellValue = newPrices.sell.toValue(keyPrice);
+                    //use fifo cost if available
+                    const fifoCost = currPrice.getFIFOPurchasePrice();
+                    const costBasis = fifoCost || currPrice.buy;
+                    const currBuyingValue = costBasis.toValue(keyPrice);
+                    const currSellingValue = currPrice.sell.toValue(keyPrice);
 
-                //use fifo cost if available
-                const fifoCost = currPrice.getFIFOPurchasePrice();
-                const costBasis = fifoCost || currPrice.buy;
-                const currBuyingValue = costBasis.toValue(keyPrice);
-                const currSellingValue = currPrice.sell.toValue(keyPrice);
+                    const currentStock = inventory.getAmount({
+                        priceKey: sku,
+                        includeNonNormalized: false,
+                        tradableOnly: true
+                    });
+                    const isInStock = currentStock > 0;
 
-                const currentStock = inventory.getAmount({
-                    priceKey: sku,
-                    includeNonNormalized: false,
-                    tradableOnly: true
-                });
-                const isInStock = currentStock > 0;
+                    //update last in stock time
+                    if (isInStock) {
+                        currPrice.lastInStockTime = Math.floor(Date.now() / 1000);
+                    }
 
-                //update last in stock time
-                if (isInStock) {
-                    currPrice.lastInStockTime = Math.floor(Date.now() / 1000);
-                }
+                    //check recently in stock within grace period
+                    const stockGracePeriod = ppu.stockGracePeriodSeconds || 3600;
+                    const wasRecentlyInStock = currPrice.lastInStockTime
+                        ? Math.floor(Date.now() / 1000) - currPrice.lastInStockTime < stockGracePeriod
+                        : false;
 
-                //check recently in stock within grace period
-                const stockGracePeriod = ppu.stockGracePeriodSeconds || 3600;
-                const wasRecentlyInStock = currPrice.lastInStockTime
-                    ? Math.floor(Date.now() / 1000) - currPrice.lastInStockTime < stockGracePeriod
-                    : false;
+                    // Use oldest purchase time for threshold - we want to protect based on when items were purchased
+                    const oldestPurchaseTime = currPrice.getOldestPurchaseTime();
+                    const lastUpdateTime = oldestPurchaseTime ?? currPrice.partialPriceTime ?? currPrice.time;
+                    const isNotExceedThreshold =
+                        Math.floor(Date.now() / 1000) - lastUpdateTime < ppu.thresholdInSeconds;
+                    const isNotExcluded = !excludedSKU.includes(currPrice.sku);
 
-                // Use oldest purchase time for threshold - we want to protect based on when items were purchased
-                const oldestPurchaseTime = currPrice.getOldestPurchaseTime();
-                const lastUpdateTime = oldestPurchaseTime ?? currPrice.partialPriceTime ?? currPrice.time;
-                const isNotExceedThreshold = Math.floor(Date.now() / 1000) - lastUpdateTime < ppu.thresholdInSeconds;
-                const isNotExcluded = !excludedSKU.includes(sku);
+                    //review max restriction
+                    const maxRestrictionMet = ppu.removeMaxRestriction
+                        ? ppu.maxProtectedUnits === -1
+                            ? true
+                            : currentStock <= (ppu.maxProtectedUnits || 1)
+                        : currPrice.max === 1;
 
-                //review max restriction
-                const maxRestrictionMet = ppu.removeMaxRestriction
-                    ? ppu.maxProtectedUnits === -1
-                        ? true
-                        : currentStock <= (ppu.maxProtectedUnits || 1)
-                    : currPrice.max === 1;
+                    if (
+                        ppu.enable &&
+                        (isInStock || wasRecentlyInStock) &&
+                        isNotExceedThreshold &&
+                        isNotExcluded &&
+                        maxRestrictionMet
+                    ) {
+                        const isNegativeDiff = newSellValue - currBuyingValue <= 0;
+                        const isBuyingChanged = currBuyingValue !== newBuyValue;
 
-                if (
-                    ppu.enable &&
-                    (isInStock || wasRecentlyInStock) &&
-                    isNotExceedThreshold &&
-                    isNotExcluded &&
-                    maxRestrictionMet
-                ) {
-                    const isNegativeDiff = newSellValue - currBuyingValue <= 0;
-                    const isBuyingChanged = currBuyingValue !== newBuyValue;
+                        if (isNegativeDiff || isBuyingChanged || currPrice.isPartialPriced) {
+                            const minProfit = ppu.minProfitScrap || 1;
 
-                    if (isNegativeDiff || isBuyingChanged || currPrice.isPartialPriced) {
-                        const minProfit = ppu.minProfitScrap || 1;
+                            //calculate protected sell price
+                            const protectedSell = currBuyingValue + minProfit;
 
-                        //calculate protected sell price
-                        const protectedSell = currBuyingValue + minProfit;
+                            // adjust buy price
+                            if (newBuyValue < currPrice.buy.toValue(keyPrice)) {
+                                currPrice.buy = newPrices.buy;
+                            } else if (newBuyValue > currPrice.buy.toValue(keyPrice)) {
+                                currPrice.buy = Currencies.toCurrencies(
+                                    Math.min(newBuyValue, currBuyingValue),
+                                    keyPrice
+                                );
+                            }
 
-                        // adjust buy price
-                        if (newBuyValue < currPrice.buy.toValue(keyPrice)) {
-                            currPrice.buy = newPrices.buy;
-                        } else if (newBuyValue > currPrice.buy.toValue(keyPrice)) {
-                            currPrice.buy = Currencies.toCurrencies(Math.min(newBuyValue, currBuyingValue), keyPrice);
-                        }
+                            //adjust sell price
+                            if (newSellValue >= protectedSell) {
+                                currPrice.sell = newPrices.sell;
+                            } else {
+                                currPrice.sell = Currencies.toCurrencies(protectedSell, keyPrice);
+                            }
 
-                        //adjust sell price
-                        if (newSellValue >= protectedSell) {
-                            currPrice.sell = newPrices.sell;
+                            //set time to newest price time
+                            if (!currPrice.isPartialPriced) {
+                                currPrice.partialPriceTime = Math.floor(Date.now() / 1000);
+                            }
+
+                            currPrice.isPartialPriced = true;
+
+                            const msg = this.generatePartialPriceUpdateMsg(
+                                oldPrices,
+                                currPrice,
+                                newPrices,
+                                newestPrice.source
+                            );
+                            this.partialPricedUpdateBulk.push(msg);
+                            pricesChanged = true;
                         } else {
-                            currPrice.sell = Currencies.toCurrencies(protectedSell, keyPrice);
+                            if (!currPrice.isPartialPriced) {
+                                currPrice.buy = newPrices.buy;
+                                currPrice.sell = newPrices.sell;
+                                currPrice.time = newestPrice.time;
+
+                                pricesChanged = true;
+                            }
                         }
-
-                        //set time to newest price time
-                        if (!currPrice.isPartialPriced) {
-                            currPrice.partialPriceTime = Math.floor(Date.now() / 1000);
-                        }
-
-                        currPrice.isPartialPriced = true;
-
-                        const msg = this.generatePartialPriceUpdateMsg(
-                            oldPrices,
-                            currPrice,
-                            newPrices,
-                            newestPrice.source
-                        );
-                        this.partialPricedUpdateBulk.push(msg);
-                        pricesChanged = true;
                     } else {
-                        if (!currPrice.isPartialPriced) {
+                        // Reset PPU when: not partial priced, exceeded threshold, OR no purchase history (nothing to protect)
+                        const hasNothingToProtect =
+                            currPrice.purchaseHistory.length === 0 && !isInStock && !wasRecentlyInStock;
+
+                        if (
+                            !currPrice.isPartialPriced ||
+                            (currPrice.isPartialPriced && !isNotExceedThreshold) ||
+                            (currPrice.isPartialPriced && hasNothingToProtect)
+                        ) {
                             currPrice.buy = newPrices.buy;
                             currPrice.sell = newPrices.sell;
                             currPrice.time = newestPrice.time;
 
+                            if (currPrice.isPartialPriced) {
+                                currPrice.isPartialPriced = false;
+                                currPrice.partialPriceTime = null;
+                                this.autoResetPartialPriceBulk.push(sku);
+                            }
+
                             pricesChanged = true;
                         }
                     }
-                } else {
-                    // Reset PPU when: not partial priced, exceeded threshold, OR no purchase history (nothing to protect)
-                    const hasNothingToProtect =
-                        currPrice.purchaseHistory.length === 0 && !isInStock && !wasRecentlyInStock;
-
-                    if (
-                        !currPrice.isPartialPriced ||
-                        (currPrice.isPartialPriced && !isNotExceedThreshold) ||
-                        (currPrice.isPartialPriced && hasNothingToProtect)
-                    ) {
-                        currPrice.buy = newPrices.buy;
-                        currPrice.sell = newPrices.sell;
-                        currPrice.time = newestPrice.time;
-
-                        if (currPrice.isPartialPriced) {
-                            currPrice.isPartialPriced = false;
-                            currPrice.partialPriceTime = null;
-                            this.autoResetPartialPriceBulk.push(sku);
-                        }
-
-                        pricesChanged = true;
-                    }
                 }
             }
+        } finally {
+            // Preserve prices already updated if processing a later batch fails.
             if (pricesChanged) {
                 this.emit('pricelist', this.prices);
             }
-        });
+        }
     }
 
     private generatePartialPriceUpdateMsg(

@@ -1,12 +1,12 @@
 import { PassThrough } from 'node:stream';
 import type Bot from '../Bot';
-import type NextCritDriver from '../NextCritDriver';
-import NextCritCheckout from '../NextCritCheckout';
-import NextCritCheckoutCart from '../Carts/NextCritCheckoutCart';
-import NextCritBuyCheckoutCart from '../Carts/NextCritBuyCheckoutCart';
+import type EveryDayDriver from '../EveryDayDriver';
+import EveryDayCheckout from '../EveryDayCheckout';
+import EveryDayCheckoutCart from '../Carts/EveryDayCheckoutCart';
+import EveryDayBuyCheckoutCart from '../Carts/EveryDayBuyCheckoutCart';
 
-jest.mock('../Carts/NextCritCheckoutCart');
-jest.mock('../Carts/NextCritBuyCheckoutCart');
+jest.mock('../Carts/EveryDayCheckoutCart');
+jest.mock('../Carts/EveryDayBuyCheckoutCart');
 jest.mock('../../lib/logger', () => ({ __esModule: true, default: { warn: jest.fn() } }));
 
 const buyer = '76561198000000001';
@@ -35,7 +35,7 @@ function setup() {
         handler: { cartQueue: { enqueue, getPosition } },
         trades: { getActiveOffer }
     } as unknown as Bot;
-    const checkout = new NextCritCheckout(bot, { openEventStream } as unknown as NextCritDriver);
+    const checkout = new EveryDayCheckout(bot, { openEventStream } as unknown as EveryDayDriver);
     return { checkout, bot, stream, openEventStream, enqueue, getPosition, getActiveOffer };
 }
 
@@ -51,7 +51,7 @@ afterEach(() => {
     jest.useRealTimers();
 });
 
-async function start(checkout: NextCritCheckout): Promise<void> {
+async function start(checkout: EveryDayCheckout): Promise<void> {
     checkout.start();
     await Promise.resolve();
 }
@@ -60,14 +60,14 @@ test('queues exact assets for the authenticated buyer using the trade token', as
     const { checkout, stream, enqueue } = setup();
     await start(checkout);
     stream.write(event([request]));
-    expect(NextCritCheckoutCart).toHaveBeenCalledWith(
+    expect(EveryDayCheckoutCart).toHaveBeenCalledWith(
         expect.objectContaining({ accountid: 39734273 }),
         'trade-token',
         expect.anything(),
         expect.anything(),
         ['101', '102']
     );
-    expect(enqueue).toHaveBeenCalledWith(expect.any(NextCritCheckoutCart), false, false);
+    expect(enqueue).toHaveBeenCalledWith(expect.any(EveryDayCheckoutCart), false, false);
     checkout.stop();
 });
 
@@ -174,7 +174,7 @@ test('queues a buy order by listing ID and quantity without seller asset IDs', a
     const { checkout, stream, enqueue } = setup();
     await start(checkout);
     stream.write(event([{ ...request, listing_type: 'buy', quantity: 1, asset_ids: undefined }]));
-    expect(NextCritBuyCheckoutCart).toHaveBeenCalledWith(
+    expect(EveryDayBuyCheckoutCart).toHaveBeenCalledWith(
         expect.objectContaining({ accountid: 39734273 }),
         'trade-token',
         expect.anything(),
@@ -182,7 +182,7 @@ test('queues a buy order by listing ID and quantity without seller asset IDs', a
         2,
         1
     );
-    expect(enqueue).toHaveBeenCalledWith(expect.any(NextCritBuyCheckoutCart), false, false);
+    expect(enqueue).toHaveBeenCalledWith(expect.any(EveryDayBuyCheckoutCart), false, false);
     checkout.stop();
 });
 

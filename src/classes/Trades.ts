@@ -556,7 +556,9 @@ export default class Trades {
     }
 
     private onFailedAction(offer: TradeOffer, action: ActionType, reason: string, err: any): void {
-        log.warn(`Failed to ${action} on the offer #${offer.id}: `, err);
+        const steamID64 = offer.partner.getSteamID64();
+        const failure = `Failed to ${action} on the offer #${offer.id} (SteamID64: ${steamID64})`;
+        log.warn(`${failure}: `, err);
 
         /* Ignore notifying admin if eresult is "AlreadyRedeemed" or "InvalidState", or if the message includes that */
         const isNotInvalidStates = (err as CustomError).eresult
@@ -574,7 +576,7 @@ export default class Trades {
                     sendAlert(
                         `failed-${action}` as FailedActions,
                         this.bot,
-                        `Failed to ${action} on the offer #${offer.id}` +
+                        failure +
                             summary +
                             (action === 'counter'
                                 ? '\n\nThe offer has been automatically declined.'
@@ -589,7 +591,7 @@ export default class Trades {
                     const summary = t.summarizeToChat(offer, this.bot, 'summary-accepting', false, value, true, false);
 
                     this.bot.messageAdmins(
-                        `Failed to ${action} on the offer #${offer.id}:` +
+                        `${failure}:` +
                             summary +
                             (action === 'counter'
                                 ? '\n\nThe offer has been automatically declined.'

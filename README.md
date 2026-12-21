@@ -144,6 +144,8 @@ The new stats system uses new logic to track profit by recording keys and metal 
 
 everyday.tf uses the EveryDay listing and checkout integration, enabled by default with `EVERY_DAY_ENABLE=true`. On startup, the bot uses its Steam web session to set up an everyday.tf API key when needed and saves the credentials for future restarts. An existing key can be supplied with `EVERY_DAY_API_KEY`. Existing `crit-credentials.json` files continue to work.
 
+On each startup with the integration enabled, the bot saves its Steam trade offer token on everyday.tf and sets trade URL visibility to public before creating listings. This setting also applies to future tokens. Anyone with the URL can send the bot a Steam trade offer. If either update fails, startup continues with a warning and everyday.tf may reject listing updates.
+
 Set `EVERY_DAY_ENABLE=false` to disable the integration. `EVERY_DAY_ENABLE`, `EVERY_DAY_API_KEY`, and `EVERY_DAY_ALLOW_SELF_SIGNED` take precedence over their legacy `NEXT_CRIT_*` equivalents when both are set. Saved credentials retain their existing priority over configured API keys.
 
 `%everyday_listing%` links to the individual item's everyday.tf page. `%crit_listing%` remains supported as an alias.
@@ -282,6 +284,9 @@ are skipped because HAT Version Z cannot express them.
 
 When EveryDay is enabled, the ready bot also listens to `/api/events/v2` for
 instant buy and sell checkout. It validates the requester's Steam trade URL.
+Progress updates include the checkout's `trade_request_id` when supplied. If a
+trader already has a queued or active trade, the bot reports the new checkout
+as blocked without closing the existing request.
 Sell checkout queues a normal UserCart for the exact asset IDs requested. The cart verifies advertised
 prices, stock limits (including pending outgoing sales), and asset availability
 before construction and again after the usual reputation and escrow checks.

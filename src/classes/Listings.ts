@@ -107,10 +107,23 @@ export default class Listings {
     async syncEveryDayTradeOfferToken(): Promise<void> {
         if (!this.everyDay || !this.bot.tradeOfferUrl) return;
         try {
-            const token = new URL(this.bot.tradeOfferUrl).searchParams.get('token');
-            await this.everyDay.setTradeOfferToken(token ?? '');
+            const url = new URL(this.bot.tradeOfferUrl);
+            if (
+                url.origin !== 'https://steamcommunity.com' ||
+                url.pathname !== '/tradeoffer/new/' ||
+                url.searchParams.get('partner') !== String(this.bot.client.steamID.accountid)
+            ) {
+                throw new Error('Trade offer URL does not belong to this bot');
+            }
+            await this.everyDay.setTradeOfferToken(url.searchParams.get('token') ?? '');
         } catch {
             log.warn('Failed to sync the trade offer token to everyday.tf; continuing without updating it.');
+            return;
+        }
+        try {
+            await this.everyDay.makeTradeOfferUrlPublic();
+        } catch {
+            log.warn('Failed to make the trade URL public on everyday.tf. Listing updates may fail.');
         }
     }
 

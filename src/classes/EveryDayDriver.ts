@@ -13,6 +13,7 @@ export interface EveryDaySellAsset {
 
 export interface EveryDayTradeProgress {
     steam64: string;
+    trade_request_id?: string;
     stage: 0 | 1 | 2 | 3;
     message: string;
     complete: boolean;
@@ -144,7 +145,21 @@ export default class EveryDayDriver {
 
     async setTradeOfferToken(token: string): Promise<void> {
         if (!/^[A-Za-z0-9_-]{8}$/.test(token)) throw new Error('Invalid EveryDay trade offer token');
-        await this.request({ method: 'POST', url: '/api/v2/trade-offer-token', data: { token } });
+        const result = await this.request<{ success: boolean }>({
+            method: 'POST',
+            url: '/api/v2/trade-offer-token',
+            data: { token }
+        });
+        if (!result.success) throw new Error('EveryDay did not save the trade offer token');
+    }
+
+    async makeTradeOfferUrlPublic(): Promise<void> {
+        const result = await this.request<{ success: boolean }>({
+            method: 'POST',
+            url: '/api/v2/trade-offer-url-visibility',
+            data: { visibility: 'public' }
+        });
+        if (!result.success) throw new Error('EveryDay did not save trade offer URL visibility');
     }
 
     async postTradeProgress(progress: EveryDayTradeProgress): Promise<void> {

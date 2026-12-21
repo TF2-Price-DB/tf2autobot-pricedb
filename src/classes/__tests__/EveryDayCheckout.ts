@@ -1,6 +1,7 @@
 import { PassThrough } from 'node:stream';
 import type Bot from '../Bot';
 import type EveryDayDriver from '../EveryDayDriver';
+import type { EveryDayTradeProgress } from '../EveryDayDriver';
 import EveryDayCheckout from '../EveryDayCheckout';
 import EveryDayCheckoutCart from '../Carts/EveryDayCheckoutCart';
 import EveryDayBuyCheckoutCart from '../Carts/EveryDayBuyCheckoutCart';
@@ -11,6 +12,7 @@ jest.mock('../../lib/logger', () => ({ __esModule: true, default: { warn: jest.f
 
 const buyer = '76561198000000001';
 const owner = '76561198000000000';
+const requestId = '0123456789abcdef0123456789abcdef';
 const request = {
     type: 'trade_request',
     listing_type: 'sell',
@@ -24,7 +26,7 @@ const request = {
 function setup() {
     const stream = new PassThrough();
     const openEventStream = jest.fn().mockResolvedValue(stream);
-    const enqueue = jest.fn().mockReturnValue(0);
+    const enqueue = jest.fn<number, [EveryDayCheckoutCart, boolean, boolean]>().mockReturnValue(0);
     const getPosition = jest.fn().mockReturnValue(-1);
     const getActiveOffer = jest.fn().mockReturnValue(null);
     const bot = {
@@ -35,8 +37,9 @@ function setup() {
         handler: { cartQueue: { enqueue, getPosition } },
         trades: { getActiveOffer }
     } as unknown as Bot;
-    const checkout = new EveryDayCheckout(bot, { openEventStream } as unknown as EveryDayDriver);
-    return { checkout, bot, stream, openEventStream, enqueue, getPosition, getActiveOffer };
+    const postTradeProgress = jest.fn<Promise<void>, [EveryDayTradeProgress]>().mockResolvedValue(undefined);
+    const checkout = new EveryDayCheckout(bot, { openEventStream, postTradeProgress } as unknown as EveryDayDriver);
+    return { checkout, bot, stream, openEventStream, enqueue, getPosition, getActiveOffer, postTradeProgress };
 }
 
 function event(requests: unknown[], steam64s: string[] | null = [owner]): string {
@@ -71,7 +74,61 @@ test('queues exact assets for the authenticated buyer using the trade token', as
     checkout.stop();
 });
 
+test.each(['sell', 'buy'])('reports the %s request ID through offer completion', async listing_type => {
+    const { checkout, stream, enqueue, postTradeProgress } = setup();
+    await start(checkout);
+    stream.write(event([{ ...request, listing_type, trade_request_id: requestId }]));
+    const cart = enqueue.mock.calls[0][0];
+    cart.onProgress(2, 'Preparing', false);
+    cart.onProgress(3, 'Sent', true, '98765');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(postTradeProgress).toHaveBeenCalledTimes(3);
+    for (const stage of [1, 2, 3]) {
+        expect(postTradeProgress).toHaveBeenNthCalledWith(
+            stage,
+            expect.objectContaining({
+                steam64: buyer,
+                trade_request_id: requestId,
+                stage,
+                complete: stage === 3,
+                trade_offer_id: stage === 3 ? '98765' : null
+            })
+        );
+    }
+    checkout.stop();
+});
+
+test('rejects only the second checkout for a busy partner and ignores a replay of the first', async () => {
+    const { checkout, stream, enqueue, getPosition, postTradeProgress } = setup();
+    await start(checkout);
+    const first = { ...request, trade_request_id: requestId };
+    const second = { ...request, trade_request_id: 'a'.repeat(32) };
+    stream.write(event([first]));
+    getPosition.mockReturnValue(0);
+    stream.write(event([first, second]));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(postTradeProgress).toHaveBeenCalledTimes(2);
+    expect(postTradeProgress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ trade_request_id: second.trade_request_id, complete: true, trade_offer_id: null })
+    );
+    checkout.stop();
+});
+
+test.each([undefined, null])('keeps legacy progress for request ID %s', async (trade_request_id: null | undefined) => {
+    const { checkout, stream, postTradeProgress } = setup();
+    await start(checkout);
+    stream.write(event([{ ...request, trade_request_id }]));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(postTradeProgress).toHaveBeenCalledWith(expect.objectContaining({ steam64: buyer }));
+    expect(postTradeProgress.mock.calls[0][0]).not.toHaveProperty('trade_request_id');
+    checkout.stop();
+});
+
 test.each([
+    { trade_request_id: 'abcd' },
+    { trade_request_id: 'A'.repeat(32) },
+    { trade_request_id: 1 },
     { quantity: 1 },
     { quantity: '2' },
     { asset_ids: [] },

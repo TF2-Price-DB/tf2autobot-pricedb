@@ -20,12 +20,17 @@ const messageTypeSchema = v.object({
     listing_type: v.optional(v.string())
 });
 
+const checkoutFields = {
+    type: v.literal('trade_request'),
+    trade_request_id: v.nullish(v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/))),
+    requester_steam64: v.pipe(v.string(), v.regex(/^7656119\d{10}$/)),
+    trade_offer_url: v.string()
+};
+
 const sellCheckoutSchema = v.pipe(
     v.object({
-        type: v.literal('trade_request'),
+        ...checkoutFields,
         listing_type: v.literal('sell'),
-        requester_steam64: v.pipe(v.string(), v.regex(/^7656119\d{10}$/)),
-        trade_offer_url: v.string(),
         asset_ids: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[1-9]\d*$/))), v.nonEmpty()),
         quantity: v.number()
     }),
@@ -34,12 +39,10 @@ const sellCheckoutSchema = v.pipe(
 );
 
 const buyCheckoutSchema = v.object({
-    type: v.literal('trade_request'),
+    ...checkoutFields,
     listing_type: v.literal('buy'),
     listing_id: v.pipe(v.number(), v.integer(), v.minValue(1)),
-    quantity: v.pipe(v.number(), v.integer(), v.minValue(1)),
-    requester_steam64: v.pipe(v.string(), v.regex(/^7656119\d{10}$/)),
-    trade_offer_url: v.string()
+    quantity: v.pipe(v.number(), v.integer(), v.minValue(1))
 });
 
 const checkoutSchema = v.variant('listing_type', [sellCheckoutSchema, buyCheckoutSchema]);
@@ -52,6 +55,8 @@ export default class EveryDayCheckout {
     private reconnectTimer: NodeJS.Timeout | undefined;
 
     private running = false;
+
+    private readonly pendingRequests = new Set<string>();
 
     constructor(private readonly bot: Bot, private readonly driver: EveryDayDriver) {}
 
@@ -152,7 +157,7 @@ export default class EveryDayCheckout {
         )
             return;
         const request = v.parse(checkoutSchema, value);
-        const { requester_steam64: requester, trade_offer_url: tradeUrl } = request;
+        const { requester_steam64: requester, trade_offer_url: tradeUrl, trade_request_id: requestId } = request;
         const partner = new SteamID(requester);
         const url = new URL(tradeUrl);
         const token = url.searchParams.get('token');
@@ -171,26 +176,17 @@ export default class EveryDayCheckout {
             !token
         )
             throw new Error('EveryDay checkout trade URL does not match the requester');
-        if (this.bot.handler.cartQueue.getPosition(partner) !== -1 || this.bot.trades.getActiveOffer(partner)) return;
-        const cart =
-            request.listing_type === 'sell'
-                ? new EveryDayCheckoutCart(partner, token, this.bot, this.driver, request.asset_ids)
-                : new EveryDayBuyCheckoutCart(
-                      partner,
-                      token,
-                      this.bot,
-                      this.driver,
-                      request.listing_id,
-                      request.quantity
-                  );
+        if (requestId && this.pendingRequests.has(requestId)) return;
         // Progress has its own ordered queue so listing syncs and API outages cannot delay the trade.
         let updates = Promise.resolve();
         let complete = false;
-        cart.onProgress = (stage, message, done, tradeOfferId) => {
+        const report: EveryDayCheckoutCart['onProgress'] = (stage, message, done, tradeOfferId) => {
             if (complete) return;
             complete = done;
+            if (done && requestId) this.pendingRequests.delete(requestId);
             const progress = {
                 steam64: requester,
+                ...(requestId && { trade_request_id: requestId }),
                 stage,
                 message: [...message.replace(/\s+/g, ' ').trim()].slice(0, 140).join(''),
                 complete: done,
@@ -203,9 +199,27 @@ export default class EveryDayCheckout {
                     log.warn('EveryDay checkout could not report trade progress');
                 });
         };
-        cart.onProgress(1, 'Checkout acknowledged; waiting in the trade queue', false);
+        if (this.bot.handler.cartQueue.getPosition(partner) !== -1 || this.bot.trades.getActiveOffer(partner)) {
+            // Legacy progress could accidentally close the original checkout.
+            if (requestId) report(1, 'Please finish your existing trade before starting another checkout.', true);
+            return;
+        }
+        const cart =
+            request.listing_type === 'sell'
+                ? new EveryDayCheckoutCart(partner, token, this.bot, this.driver, request.asset_ids)
+                : new EveryDayBuyCheckoutCart(
+                      partner,
+                      token,
+                      this.bot,
+                      this.driver,
+                      request.listing_id,
+                      request.quantity
+                  );
+        if (requestId) this.pendingRequests.add(requestId);
+        cart.onProgress = report;
+        report(1, 'Checkout acknowledged; waiting in the trade queue', false);
         if (this.bot.handler.cartQueue.enqueue(cart, false, false) === -1) {
-            cart.onProgress(1, 'Unable to queue checkout: you already have a trade in the queue.', true);
+            report(1, 'Unable to queue checkout: you already have a trade in the queue.', true);
         }
     }
 }

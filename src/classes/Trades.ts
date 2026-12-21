@@ -103,9 +103,23 @@ export default class Trades {
         this.pollRestartRequested = false;
     }
 
-    onPollFailure(err: Error): void {
+    
+    private lastWebLogOnAt = 0;
+    
+    onPollFailure(err: Error & { code?: number }): void {
         this.pollFailureCount++;
         log.warn(`Trade offer poll failed (${this.pollFailureCount} consecutive):`, err);
+    
+        // 401/403 with empty body = expired web access token (~24h).
+        // tradeoffer-manager does not emit 'sessionExpired' in this case.
+        const isAuthError = err.code === 401 || err.code === 403 || /HTTP error (401|403)/.test(err.message);
+        const canRetry = Date.now() - this.lastWebLogOnAt > 60 * 1000;
+    
+        if (isAuthError && canRetry && this.bot.client.steamID) {
+            this.lastWebLogOnAt = Date.now();
+            log.warn('Trade poll got an auth error; renewing the Steam web session...');
+            this.bot.client.webLogOn();
+        }
     }
 
     private recoverStalledPoll(): void {

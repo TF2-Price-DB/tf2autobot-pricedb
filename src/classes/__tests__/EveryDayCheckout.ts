@@ -15,6 +15,7 @@ const owner = '76561198000000000';
 const requestId = '0123456789abcdef0123456789abcdef';
 const request = {
     type: 'trade_request',
+    trade_request_id: requestId,
     listing_type: 'sell',
     listing_id: 2,
     quantity: 2,
@@ -77,7 +78,7 @@ test('queues exact assets for the authenticated buyer using the trade token', as
 test.each(['sell', 'buy'])('reports the %s request ID through offer completion', async listing_type => {
     const { checkout, stream, enqueue, postTradeProgress } = setup();
     await start(checkout);
-    stream.write(event([{ ...request, listing_type, trade_request_id: requestId }]));
+    stream.write(event([{ ...request, listing_type }]));
     const cart = enqueue.mock.calls[0][0];
     cart.onProgress(2, 'Preparing', false);
     cart.onProgress(3, 'Sent', true, '98765');
@@ -101,11 +102,10 @@ test.each(['sell', 'buy'])('reports the %s request ID through offer completion',
 test('rejects only the second checkout for a busy partner and ignores a replay of the first', async () => {
     const { checkout, stream, enqueue, getPosition, postTradeProgress } = setup();
     await start(checkout);
-    const first = { ...request, trade_request_id: requestId };
     const second = { ...request, trade_request_id: 'a'.repeat(32) };
-    stream.write(event([first]));
+    stream.write(event([request]));
     getPosition.mockReturnValue(0);
-    stream.write(event([first, second]));
+    stream.write(event([request, second]));
     await jest.advanceTimersByTimeAsync(0);
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(postTradeProgress).toHaveBeenCalledTimes(2);
@@ -115,20 +115,21 @@ test('rejects only the second checkout for a busy partner and ignores a replay o
     checkout.stop();
 });
 
-test.each([undefined, null])('keeps legacy progress for request ID %s', async (trade_request_id: null | undefined) => {
-    const { checkout, stream, postTradeProgress } = setup();
-    await start(checkout);
-    stream.write(event([{ ...request, trade_request_id }]));
-    await jest.advanceTimersByTimeAsync(0);
-    expect(postTradeProgress).toHaveBeenCalledWith(expect.objectContaining({ steam64: buyer }));
-    expect(postTradeProgress.mock.calls[0][0]).not.toHaveProperty('trade_request_id');
-    checkout.stop();
-});
+test.each(['buy', 'sell'])(
+    'rejects %s requests with missing or invalid IDs without posting progress',
+    async listing_type => {
+        const { checkout, stream, enqueue, postTradeProgress } = setup();
+        await start(checkout);
+        const invalidIds = [undefined, null, 'abcd', 'A'.repeat(32), 1];
+        stream.write(event(invalidIds.map(trade_request_id => ({ ...request, listing_type, trade_request_id }))));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(enqueue).not.toHaveBeenCalled();
+        expect(postTradeProgress).not.toHaveBeenCalled();
+        checkout.stop();
+    }
+);
 
 test.each([
-    { trade_request_id: 'abcd' },
-    { trade_request_id: 'A'.repeat(32) },
-    { trade_request_id: 1 },
     { quantity: 1 },
     { quantity: '2' },
     { asset_ids: [] },

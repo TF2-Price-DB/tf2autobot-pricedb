@@ -13,7 +13,7 @@ export interface EveryDaySellAsset {
 
 export interface EveryDayTradeProgress {
     steam64: string;
-    trade_request_id?: string;
+    trade_request_id: string;
     stage: 0 | 1 | 2 | 3;
     message: string;
     complete: boolean;

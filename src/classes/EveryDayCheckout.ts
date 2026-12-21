@@ -22,7 +22,7 @@ const messageTypeSchema = v.object({
 
 const checkoutFields = {
     type: v.literal('trade_request'),
-    trade_request_id: v.nullish(v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/))),
+    trade_request_id: v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/)),
     requester_steam64: v.pipe(v.string(), v.regex(/^7656119\d{10}$/)),
     trade_offer_url: v.string()
 };
@@ -176,17 +176,17 @@ export default class EveryDayCheckout {
             !token
         )
             throw new Error('EveryDay checkout trade URL does not match the requester');
-        if (requestId && this.pendingRequests.has(requestId)) return;
+        if (this.pendingRequests.has(requestId)) return;
         // Progress has its own ordered queue so listing syncs and API outages cannot delay the trade.
         let updates = Promise.resolve();
         let complete = false;
         const report: EveryDayCheckoutCart['onProgress'] = (stage, message, done, tradeOfferId) => {
             if (complete) return;
             complete = done;
-            if (done && requestId) this.pendingRequests.delete(requestId);
+            if (done) this.pendingRequests.delete(requestId);
             const progress = {
                 steam64: requester,
-                ...(requestId && { trade_request_id: requestId }),
+                trade_request_id: requestId,
                 stage,
                 message: [...message.replace(/\s+/g, ' ').trim()].slice(0, 140).join(''),
                 complete: done,
@@ -200,8 +200,7 @@ export default class EveryDayCheckout {
                 });
         };
         if (this.bot.handler.cartQueue.getPosition(partner) !== -1 || this.bot.trades.getActiveOffer(partner)) {
-            // Legacy progress could accidentally close the original checkout.
-            if (requestId) report(1, 'Please finish your existing trade before starting another checkout.', true);
+            report(1, 'Please finish your existing trade before starting another checkout.', true);
             return;
         }
         const cart =
@@ -215,7 +214,7 @@ export default class EveryDayCheckout {
                       request.listing_id,
                       request.quantity
                   );
-        if (requestId) this.pendingRequests.add(requestId);
+        this.pendingRequests.add(requestId);
         cart.onProgress = report;
         report(1, 'Checkout acknowledged; waiting in the trade queue', false);
         if (this.bot.handler.cartQueue.enqueue(cart, false, false) === -1) {

@@ -49,6 +49,7 @@ test.each(['sell', 'buy'])(
                         message: JSON.stringify([
                             {
                                 type: 'trade_request',
+                                trade_request_id: '0123456789abcdef0123456789abcdef',
                                 listing_type: side,
                                 listing_id: 2,
                                 quantity: 1,

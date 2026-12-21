@@ -284,9 +284,9 @@ are skipped because HAT Version Z cannot express them.
 
 When EveryDay is enabled, the ready bot also listens to `/api/events/v2` for
 instant buy and sell checkout. It validates the requester's Steam trade URL.
-Progress updates include the checkout's `trade_request_id` when supplied. If a
-trader already has a queued or active trade, the bot reports the new checkout
-as blocked without closing the existing request.
+Every checkout requires a valid `trade_request_id`. The bot includes that ID in
+every progress update. If a trader already has a queued or active trade, the bot
+reports the new checkout as blocked without closing the existing request.
 Sell checkout queues a normal UserCart for the exact asset IDs requested. The cart verifies advertised
 prices, stock limits (including pending outgoing sales), and asset availability
 before construction and again after the usual reputation and escrow checks.

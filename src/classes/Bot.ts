@@ -1532,6 +1532,10 @@ export default class Bot {
                         );
                     },
                     (callback: Callback): void => {
+                        // everyday.tf needs the bot's trade URL before it can accept listings.
+                        void handleCallback(this.setupTradeOfferUrl(), callback);
+                    },
+                    (callback: Callback): void => {
                         log.info('Setting up pricelist...');
 
                         const pricelist = Array.isArray(data.pricelist)
@@ -1576,9 +1580,6 @@ export default class Bot {
                             }),
                             callback
                         );
-                    },
-                    (callback: Callback): void => {
-                        void handleCallback(this.setupTradeOfferUrl(), callback);
                     }
                 ],
                 (item: (cb: Callback) => void, callback: Callback): void => {
@@ -1896,20 +1897,23 @@ export default class Bot {
     private async setupTradeOfferUrl(): Promise<void> {
         const cachedTradeOfferUrl = await this.getCachedTradeOfferUrl();
 
-        if (cachedTradeOfferUrl !== null) {
+        // A Steam token can rotate while the bot is offline.
+        if (cachedTradeOfferUrl !== null && !this.options.everyDayEnable) {
             this.tradeOfferUrl = cachedTradeOfferUrl;
-            await this.listings.syncEveryDayTradeOfferToken();
             return;
         }
 
         try {
             await this.refreshTradeOfferUrl();
         } catch (err) {
-            if (!this.isSteamHttp429(err as Error)) {
+            if (cachedTradeOfferUrl !== null) {
+                this.tradeOfferUrl = cachedTradeOfferUrl;
+                await this.listings.syncEveryDayTradeOfferToken();
+            } else if (!this.isSteamHttp429(err as Error)) {
                 throw err;
             }
 
-            log.warn('Steam returned HTTP 429 while getting trade offer URL; continuing startup and retrying: ', err);
+            log.warn('Could not refresh the Steam trade offer URL. Continuing startup and retrying later.');
             this.scheduleTradeOfferUrlRetry();
         }
     }
@@ -1936,10 +1940,12 @@ export default class Bot {
         this.tradeOfferUrlRetryTimeout = setTimeout(() => {
             this.tradeOfferUrlRetryTimeout = null;
 
-            void this.refreshTradeOfferUrl().catch((err: Error) => {
-                log.warn('Failed to refresh trade offer URL, retrying later: ', err);
-                this.scheduleTradeOfferUrlRetry(attempt + 1);
-            });
+            void this.refreshTradeOfferUrl()
+                .then(() => this.listings.scheduleEveryDaySync())
+                .catch((err: Error) => {
+                    log.warn('Failed to refresh trade offer URL, retrying later: ', err);
+                    this.scheduleTradeOfferUrlRetry(attempt + 1);
+                });
         }, delay);
     }
 

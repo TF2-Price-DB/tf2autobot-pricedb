@@ -103,9 +103,23 @@ export default class Trades {
         this.pollRestartRequested = false;
     }
 
-    onPollFailure(err: Error): void {
+    
+    private lastWebLogOnAt = 0;
+    
+    onPollFailure(err: Error & { code?: number }): void {
         this.pollFailureCount++;
         log.warn(`Trade offer poll failed (${this.pollFailureCount} consecutive):`, err);
+    
+        // 401/403 with empty body = expired web access token (~24h).
+        // tradeoffer-manager does not emit 'sessionExpired' in this case.
+        const isAuthError = err.code === 401 || err.code === 403 || /HTTP error (401|403)/.test(err.message);
+        const canRetry = Date.now() - this.lastWebLogOnAt > 60 * 1000;
+    
+        if (isAuthError && canRetry && this.bot.client.steamID) {
+            this.lastWebLogOnAt = Date.now();
+            log.warn('Trade poll got an auth error; renewing the Steam web session...');
+            this.bot.client.webLogOn();
+        }
     }
 
     private recoverStalledPoll(): void {
@@ -556,7 +570,9 @@ export default class Trades {
     }
 
     private onFailedAction(offer: TradeOffer, action: ActionType, reason: string, err: any): void {
-        log.warn(`Failed to ${action} on the offer #${offer.id}: `, err);
+        const steamID64 = offer.partner.getSteamID64();
+        const failure = `Failed to ${action} on the offer #${offer.id} (SteamID64: ${steamID64})`;
+        log.warn(`${failure}: `, err);
 
         /* Ignore notifying admin if eresult is "AlreadyRedeemed" or "InvalidState", or if the message includes that */
         const isNotInvalidStates = (err as CustomError).eresult
@@ -574,7 +590,7 @@ export default class Trades {
                     sendAlert(
                         `failed-${action}` as FailedActions,
                         this.bot,
-                        `Failed to ${action} on the offer #${offer.id}` +
+                        failure +
                             summary +
                             (action === 'counter'
                                 ? '\n\nThe offer has been automatically declined.'
@@ -589,7 +605,7 @@ export default class Trades {
                     const summary = t.summarizeToChat(offer, this.bot, 'summary-accepting', false, value, true, false);
 
                     this.bot.messageAdmins(
-                        `Failed to ${action} on the offer #${offer.id}:` +
+                        `${failure}:` +
                             summary +
                             (action === 'counter'
                                 ? '\n\nThe offer has been automatically declined.'

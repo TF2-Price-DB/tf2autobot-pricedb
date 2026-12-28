@@ -28,8 +28,9 @@ function renderOnce(request: CardRenderRequest, attempt: number): Promise<Buffer
         const started = Date.now();
         const worker = child.fork(path.join(__dirname, 'cardRenderWorker.js'), [], {
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-            serialization: 'advanced'
-        });
+            serialization: 'advanced',
+            windowsHide: true
+        } as child.ForkOptions & { windowsHide: boolean });
         let settled = false;
         const finish = (image: Buffer | null, reason?: string): void => {
             if (settled) return;
